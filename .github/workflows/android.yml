@@ -2,7 +2,7 @@ name: Android
 
 on:
   push:
-    branches: [main, master, ui/miuix]
+    branches: [test/standard-android12]
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
@@ -41,14 +41,14 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
-      - name: Build Miuix preview APK
-        if: ${{ github.ref == 'refs/heads/ui/miuix' }}
+      - name: Build Standard APK for Android 12
+        if: ${{ github.ref == 'refs/heads/test/standard-android12' }}
         run: |
           chmod +x gradlew
-          ./gradlew :app:assembleDebug -PmiuixPreview=true --stacktrace
+          ./gradlew :app:assembleDebug -PmiuixPreview=false --stacktrace
 
       - name: Verify and build debug APK
-        if: ${{ github.ref != 'refs/heads/ui/miuix' }}
+        if: ${{ github.ref != 'refs/heads/test/standard-android12' }}
         run: |
           chmod +x gradlew
           ./gradlew testDebugUnitTest standaloneJavaTests lintDebug assembleDebug --stacktrace
@@ -56,7 +56,7 @@ jobs:
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ github.ref == 'refs/heads/ui/miuix' && 'NovelBook-Miuix-debug' || 'NovelBook-debug' }}
+          name: ${{ github.ref == 'refs/heads/test/standard-android12' && 'NovelBook-Standard-Android12-debug' || 'NovelBook-debug' }}
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
 
