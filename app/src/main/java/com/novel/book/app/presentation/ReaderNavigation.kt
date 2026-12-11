@@ -38,6 +38,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
@@ -74,6 +76,9 @@ import com.novel.book.app.model.BackPreviewStyle
 import com.novel.book.app.model.PlayerLayoutStyle
 import com.novel.book.app.model.PlayerSeekStyle
 import com.novel.book.app.model.Tab
+import com.novel.book.app.presentation.screens.AppUpdateState
+import com.novel.book.app.presentation.screens.LocalAppUpdateState
+import com.novel.book.app.presentation.screens.SettingsUpdateNotice
 import com.novel.book.app.presentation.components.CoverArt
 import com.novel.book.app.presentation.components.DeleteDialogModal
 import com.novel.book.app.presentation.components.EpubImportModal
@@ -145,8 +150,22 @@ internal class PlayerRevealState {
 fun ReaderNavigation(vm: PlayerViewModel) {
     val ui by vm.contentUi.collectAsStateSafe()
     val settingsRoute = rememberSaveable { mutableStateOf<String?>(null) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val updates = remember(context, scope) { AppUpdateState(context, scope) }
+    LifecycleResumeEffect(updates) {
+        updates.check(automatic = true)
+        onPauseOrDispose {}
+    }
     ReaderOverlayHost(blurEnabled = ui.appBlur > 0) {
-        ReaderNavigationContent(vm, ui, settingsRoute)
+        CompositionLocalProvider(LocalAppUpdateState provides updates) {
+            ReaderNavigationContent(vm, ui, settingsRoute)
+            if (!ui.isPlayerOpen && !ui.storyDetail.isOpen && ui.sheet == null &&
+                ui.currentTab != Tab.SEARCH && ui.standaloneSettingsRoute == null
+            ) {
+                SettingsUpdateNotice(updates)
+            }
+        }
     }
 }
 

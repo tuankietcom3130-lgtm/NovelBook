@@ -38,13 +38,23 @@ android {
         ? ("com.googleusercontent.apps." + googleOAuthClientId.replace(".apps.googleusercontent.com", ""))
         : null
 
+    def otaTestVersionCode = providers.gradleProperty("otaTestVersionCode").map { it.toInteger() }.orNull
+
+    def otaGithubVersionCode = providers.gradleProperty("otaGithubVersionCode").map { it.toInteger() }.orNull
+    if (otaGithubVersionCode != null && !(otaGithubVersionCode in [1, 2])) {
+        throw new GradleException("otaGithubVersionCode must be 1 or 2")
+    }
+
     defaultConfig {
         // Duy trì định danh cài đặt để hỗ trợ cập nhật từ 1.007 với cùng chữ ký.
         applicationId = "com.novel.book.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 113
-        versionName = "0.18"
+        versionCode = otaGithubVersionCode ?: otaTestVersionCode ?: 113
+        versionName = otaGithubVersionCode != null ? "0.0-ota-github-${otaGithubVersionCode}" :
+            (otaTestVersionCode == null ? "0.18" : "0.0-ota-${otaTestVersionCode}")
+        resValue "string", "update_build_revision",
+            providers.environmentVariable("GITHUB_SHA").getOrElse("").take(12)
         resValue "string", "adblock_extension_download_url",
             providers.gradleProperty("adblockExtensionUrl").getOrElse(
                 "https://huggingface.co/buckets/uri410/NovelBook_Cloud/resolve/extensions/adblock/AdBlockExtension.json"
@@ -55,7 +65,10 @@ android {
                 .getOrElse("")
         resValue "string", "google_oauth_client_id", googleOAuthClientId
         resValue "string", "google_oauth_redirect_scheme", googleOAuthRedirectScheme ?: applicationId
-        manifestPlaceholders = [googleOAuthRedirectScheme: googleOAuthRedirectScheme ?: applicationId]
+        manifestPlaceholders = [
+            googleOAuthRedirectScheme: googleOAuthRedirectScheme ?: applicationId,
+            novelBookAppLabel: "@string/app_name",
+        ]
         vectorDrawables { useSupportLibrary = true }
         // Chi giu tieng Viet + Anh: bot vai tram file resource -> tra cuu
         // resource nhanh hon va APK nhe hon.
@@ -88,7 +101,7 @@ android {
 
     buildTypes {
         debug {
-            applicationIdSuffix = ".debug"
+            applicationIdSuffix = otaTestVersionCode == null ? ".debug" : ".ota.ui"
             if (googleOAuthRedirectScheme == null) {
                 def debugScheme = defaultConfig.applicationId + applicationIdSuffix
                 resValue "string", "google_oauth_redirect_scheme", debugScheme
@@ -96,6 +109,13 @@ android {
             }
         }
         release {
+            if (otaGithubVersionCode != null) {
+                applicationIdSuffix = ".otapreview"
+                manifestPlaceholders = [
+                    googleOAuthRedirectScheme: "${defaultConfig.applicationId}.otapreview",
+                    novelBookAppLabel: "NovelBook OTA GitHub",
+                ]
+            }
             debuggable = false
             minifyEnabled = optimizeRelease
             shrinkResources = optimizeRelease

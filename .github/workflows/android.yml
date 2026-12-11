@@ -2,7 +2,7 @@ name: Android
 
 on:
   push:
-    branches: [main, master, ui/miuix]
+    branches: [main, master, ui/miuix, feature/in-app-updates, release/ota-github-preview]
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
@@ -21,7 +21,7 @@ env:
 
 jobs:
   verify:
-    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+    if: ${{ !startsWith(github.ref, 'refs/tags/') && github.ref != 'refs/heads/release/ota-github-preview' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -85,6 +85,54 @@ jobs:
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
 
+      - name: Build OTA device test APKs
+        if: ${{ github.ref == 'refs/heads/feature/in-app-updates' }}
+        run: |
+          set -eu
+          tag=v0.0-ota-2
+          mkdir -p "ota-test/feed/$tag"
+          ./gradlew :app:assembleDebug -PotaTestVersionCode=1 --stacktrace
+          cp app/build/outputs/apk/debug/app-debug.apk ota-test/NovelBook-OTA-1.apk
+          ./gradlew :app:assembleDebug -PotaTestVersionCode=2 --stacktrace
+          apk="ota-test/feed/$tag/NovelBook-$tag.apk"
+          cp app/build/outputs/apk/debug/app-debug.apk "$apk"
+          tools="$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS"
+          base_signer="$("$tools/apksigner" verify --print-certs ota-test/NovelBook-OTA-1.apk)"
+          update_signer="$("$tools/apksigner" verify --print-certs "$apk")"
+          test "$base_signer" = "$update_signer"
+          for version in 1 2; do
+            candidate=ota-test/NovelBook-OTA-1.apk
+            if [ "$version" -eq 2 ]; then candidate="$apk"; fi
+            "$tools/aapt" dump badging "$candidate" |
+              grep -F "package: name='com.novel.book.app.ota.ui' versionCode='$version'"
+          done
+          python3 scripts/write-update-metadata.py "$apk" 2
+          python3 - "$apk" <<'PY'
+          import json
+          import sys
+          from datetime import datetime, timezone
+          from pathlib import Path
+
+          apk = Path(sys.argv[1])
+          feed = {
+              "tag_name": apk.parent.name,
+              "draft": False,
+              "prerelease": False,
+              "published_at": datetime.now(timezone.utc).isoformat(),
+              "body": "## Tính năng mới\n- Hộp thoại khi có phiên bản mới.\n- Tùy chọn kiểm tra tự động.\n\n## Cải tiến\n- Hiển thị tiến độ và hỗ trợ xóa gói đã tải.",
+              "assets": [{"name": "update.json"}, {"name": apk.name, "size": apk.stat().st_size}],
+          }
+          Path("ota-test/feed/latest.json").write_text(json.dumps(feed), encoding="utf-8")
+          PY
+
+      - name: Upload OTA device test kit
+        if: ${{ github.ref == 'refs/heads/feature/in-app-updates' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: NovelBook-OTA-test
+          path: ota-test/
+          if-no-files-found: error
+
       - name: Upload reports
         if: always()
         uses: actions/upload-artifact@v4
@@ -96,7 +144,7 @@ jobs:
           if-no-files-found: ignore
 
   release:
-    if: ${{ startsWith(github.ref, 'refs/tags/v') }}
+    if: ${{ startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/release/ota-github-preview' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -129,6 +177,7 @@ jobs:
           printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.jks"
 
       - name: Build signed release APK
+        if: ${{ startsWith(github.ref, 'refs/tags/v') }}
         env:
           RELEASE_STORE_FILE: ${{ runner.temp }}/release.jks
           RELEASE_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
@@ -158,8 +207,74 @@ jobs:
           "${ANDROID_HOME}/build-tools/${ANDROID_BUILD_TOOLS}/zipalign" -c -P 16 -v 4 "$base_apk"
           "${ANDROID_HOME}/build-tools/${ANDROID_BUILD_TOOLS}/apksigner" verify --verbose --print-certs "$base_apk"
 
+      - name: Create update metadata
+        if: ${{ startsWith(github.ref, 'refs/tags/v') }}
+        run: |
+          set -eu
+          apk="NovelBook-${GITHUB_REF_NAME}.apk"
+          version_code="$("$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS/aapt" dump badging "$apk" |
+            sed -n "s/^package: .*versionCode='\([0-9]*\)'.*/\1/p")"
+          python3 scripts/write-update-metadata.py "$apk" "$version_code"
+
       - name: Publish GitHub Release
+        if: ${{ startsWith(github.ref, 'refs/tags/v') }}
         uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
-          files: NovelBook-${{ github.ref_name }}.apk
+          fail_on_unmatched_files: true
+          files: |
+            NovelBook-${{ github.ref_name }}.apk
+            update.json
+
+      - name: Build signed GitHub OTA test APKs
+        if: ${{ github.ref == 'refs/heads/release/ota-github-preview' }}
+        env:
+          RELEASE_STORE_FILE: ${{ runner.temp }}/release.jks
+          RELEASE_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "$RELEASE_STORE_PASSWORD"
+          test -n "$RELEASE_KEY_ALIAS"
+          test -n "$RELEASE_KEY_PASSWORD"
+          chmod +x gradlew
+          tools="$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS"
+          mkdir -p ota-github
+          for version in 1 2; do
+            ./gradlew :app:assembleRelease -PotaGithubVersionCode="$version" --stacktrace
+            apk="ota-github/NovelBook-v0.0-ota-github-$version.apk"
+            cp app/build/outputs/apk/release/app-release.apk "$apk"
+            "$tools/aapt" dump badging "$apk" |
+              grep -F "package: name='com.novel.book.app.otapreview' versionCode='$version' versionName='0.0-ota-github-$version'"
+            "$tools/zipalign" -c -P 16 -v 4 "$apk"
+            "$tools/apksigner" verify --print-certs "$apk" > "ota-github/signer-$version.txt"
+          done
+          cmp ota-github/signer-1.txt ota-github/signer-2.txt
+          python3 scripts/write-update-metadata.py ota-github/NovelBook-v0.0-ota-github-2.apk 2
+
+      - name: Publish GitHub OTA prerelease
+        if: ${{ github.ref == 'refs/heads/release/ota-github-preview' }}
+        uses: softprops/action-gh-release@v2
+        with:
+          name: NovelBook · Thử cập nhật qua GitHub
+          tag_name: v0.0-ota-github-2
+          target_commitish: ${{ github.sha }}
+          prerelease: true
+          make_latest: false
+          body: |
+            ## Thử cập nhật trực tiếp từ GitHub
+            Cài APK số 1 từ artifact GitHub Actions, rồi dùng mục Cài đặt → Cập nhật ứng dụng để tải bản số 2.
+            Bản thử dùng package riêng để cài song song với NovelBook ổn định.
+          fail_on_unmatched_files: true
+          files: |
+            ota-github/NovelBook-v0.0-ota-github-2.apk
+            ota-github/update.json
+
+      - name: Upload signed starter APK
+        if: ${{ github.ref == 'refs/heads/release/ota-github-preview' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: NovelBook-GitHub-OTA-Starter
+          path: ota-github/NovelBook-v0.0-ota-github-1.apk
+          if-no-files-found: error
