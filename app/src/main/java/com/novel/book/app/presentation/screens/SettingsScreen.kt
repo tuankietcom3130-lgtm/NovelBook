@@ -121,6 +121,7 @@ internal object SettingsRoute {
     const val BACKUP = "backup"
     const val BROWSER = "browser"
     const val EXTENSIONS = "extensions"
+    const val UPDATE = "update"
     const val ABOUT = "about"
     const val FEEDBACK = "feedback"
 }
@@ -191,6 +192,11 @@ private val SETTINGS_CATEGORY_GROUPS = listOf(
         title = "Thông tin",
         items = listOf(
             SettingsCategory(
+                SettingsRoute.UPDATE,
+                "Cập nhật ứng dụng",
+                "Kiểm tra và cài đặt phiên bản mới",
+            ),
+            SettingsCategory(
                 SettingsRoute.ABOUT,
                 "Giới thiệu",
                 "Phiên bản, tính năng và ghi công",
@@ -220,6 +226,7 @@ private val settingsSearchKeywords = mapOf(
     SettingsRoute.BROWSER to "cookies webview quảng cáo mạng lịch sử trình duyệt",
     SettingsRoute.BACKUP to "json google drive xuất nhập dữ liệu",
     SettingsRoute.EXTENSIONS to "extension plugin nguồn truyện kho tiện ích zip",
+    SettingsRoute.UPDATE to "ota apk phiên bản nâng cấp",
 )
 
 private fun parentRoute(route: String?): String? = when (route) {
@@ -249,6 +256,7 @@ private fun routeTitle(route: String?): String = when (route) {
     SettingsRoute.BACKUP -> "Đồng bộ & sao lưu"
     SettingsRoute.BROWSER -> "Trình duyệt & kết nối"
     SettingsRoute.EXTENSIONS -> "Tiện ích mở rộng"
+    SettingsRoute.UPDATE -> "Cập nhật ứng dụng"
     SettingsRoute.ABOUT -> "Giới thiệu"
     SettingsRoute.FEEDBACK -> "Báo lỗi & góp ý"
     else -> "Cài đặt"
@@ -468,6 +476,7 @@ internal fun SettingsScreen(
                         navigateTo(SettingsRoute.ACCOUNT)
                     })
                     SettingsRoute.BROWSER -> SettingsBrowserPage(vm, ui)
+                    SettingsRoute.UPDATE -> SettingsUpdatePage()
                     SettingsRoute.ABOUT -> SettingsAboutPage(checkNotNull(aboutListState))
                     SettingsRoute.FEEDBACK -> SettingsFeedbackPage()
                     else -> Unit

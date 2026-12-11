@@ -38,13 +38,15 @@ android {
         ? ("com.googleusercontent.apps." + googleOAuthClientId.replace(".apps.googleusercontent.com", ""))
         : null
 
+    def otaTestVersionCode = providers.gradleProperty("otaTestVersionCode").map { it.toInteger() }.orNull
+
     defaultConfig {
         // Duy trì định danh cài đặt để hỗ trợ cập nhật từ 1.007 với cùng chữ ký.
         applicationId = "com.novel.book.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 113
-        versionName = "0.18"
+        versionCode = otaTestVersionCode ?: 113
+        versionName = otaTestVersionCode == null ? "0.18" : "0.0-ota-${otaTestVersionCode}"
         resValue "string", "adblock_extension_download_url",
             providers.gradleProperty("adblockExtensionUrl").getOrElse(
                 "https://huggingface.co/buckets/uri410/NovelBook_Cloud/resolve/extensions/adblock/AdBlockExtension.json"
@@ -88,7 +90,7 @@ android {
 
     buildTypes {
         debug {
-            applicationIdSuffix = ".debug"
+            applicationIdSuffix = otaTestVersionCode == null ? ".debug" : ".ota"
             if (googleOAuthRedirectScheme == null) {
                 def debugScheme = defaultConfig.applicationId + applicationIdSuffix
                 resValue "string", "google_oauth_redirect_scheme", debugScheme
