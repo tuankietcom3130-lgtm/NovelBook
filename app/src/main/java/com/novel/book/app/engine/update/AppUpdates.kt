@@ -18,6 +18,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
@@ -46,6 +47,8 @@ internal sealed interface UpdateCheck {
 private const val REPOSITORY = "tuankietcom3130-lgtm/NovelBook"
 private const val REPOSITORY_URL = "https://github.com/$REPOSITORY"
 private const val GITHUB_PREVIEW_TAG = "v0.0-ota-github-6"
+private const val GITHUB_DEBUG_PACKAGE = "com.novel.book.app.debug"
+private val DEBUG_RELEASE_TAG = Regex("""v0\.0-debug-([0-9]+)""")
 private const val GITHUB_PREVIEW_PACKAGE = "com.novel.book.app.otapreview"
 private const val TEST_ORIGIN = "http://127.0.0.1:8765"
 private const val APK_MIME = "application/vnd.android.package-archive"
@@ -55,24 +58,41 @@ internal class AppUpdateFeed(
     private val assetBaseUrl: String,
     private val client: OkHttpClient,
     private val prereleaseTag: String? = null,
+    private val debugChannel: Boolean = false,
 ) {
     fun check(installedCode: Long): UpdateCheck {
-        val release = readJson(releaseUrl)
+        val release = if (debugChannel) {
+            val candidates = readJson(releaseUrl) as? JsonArray
+                ?: throw IOException("Danh sách bản debug không hợp lệ.")
+            candidates.mapNotNull { candidate ->
+                val item = candidate as? JsonObject ?: return@mapNotNull null
+                val tag = item.text("tag_name") ?: return@mapNotNull null
+                val code = debugVersionCode(tag) ?: return@mapNotNull null
+                val assets = releaseAssets(item)
+                if (item.text("draft") == "true" || item.text("prerelease") != "true" ||
+                    "update.json" !in assets || "NovelBook-$tag.apk" !in assets
+                ) null else code to item
+            }.maxByOrNull { it.first }?.second ?: return UpdateCheck.MissingMetadata
+        } else {
+            readJson(releaseUrl) as? JsonObject ?: throw IOException("Thông tin cập nhật không hợp lệ.")
+        }
         val isPrerelease = release.text("prerelease") == "true"
-        if (release.text("draft") == "true" || isPrerelease != (prereleaseTag != null)) {
+        if (release.text("draft") == "true" || isPrerelease != (prereleaseTag != null || debugChannel)) {
             return UpdateCheck.UpToDate
         }
         val tag = release.text("tag_name")?.takeIf { it.matches(Regex("v[0-9][A-Za-z0-9._-]*")) }
             ?: throw IOException("Phiên bản phát hành không hợp lệ.")
         if (prereleaseTag != null && tag != prereleaseTag) return UpdateCheck.UpToDate
-        val assets = (release["assets"] as? JsonArray).orEmpty()
-            .mapNotNull { it as? JsonObject }
-            .associateBy { it.text("name") }
+        val assets = releaseAssets(release)
         if ("update.json" !in assets) return UpdateCheck.MissingMetadata
 
-        val metadata = readJson("$assetBaseUrl/$tag/update.json")
+        val debugCode = if (debugChannel) debugVersionCode(tag) else null
+        if (debugCode != null && debugCode <= installedCode) return UpdateCheck.UpToDate
+        val metadata = readJson("$assetBaseUrl/$tag/update.json") as? JsonObject
+            ?: throw IOException("Thông tin cập nhật không hợp lệ.")
         val versionCode = (metadata["versionCode"] as? JsonPrimitive)?.longOrNull
             ?.takeIf { it > 0 } ?: throw IOException("Mã phiên bản không hợp lệ.")
+        if (debugCode != null && versionCode != debugCode) throw IOException("Mã phiên bản debug không khớp.")
         if (versionCode <= installedCode) return UpdateCheck.UpToDate
 
         val apk = "NovelBook-$tag.apk"
@@ -95,14 +115,22 @@ internal class AppUpdateFeed(
         )
     }
 
-    private fun readJson(url: String): JsonObject {
+    private fun debugVersionCode(tag: String): Long? =
+        DEBUG_RELEASE_TAG.matchEntire(tag)?.groupValues?.get(1)?.toLongOrNull()
+
+    private fun releaseAssets(release: JsonObject): Map<String?, JsonObject> =
+        (release["assets"] as? JsonArray).orEmpty()
+            .mapNotNull { it as? JsonObject }
+            .associateBy { it.text("name") }
+
+    private fun readJson(url: String): JsonElement {
         val request = Request.Builder().url(url).header("Accept", "application/json").build()
         client.newCall(request).execute().use { response ->
             if (!response.isSuccessful) throw IOException("Máy chủ cập nhật trả về lỗi HTTP ${response.code}.")
             val source = response.body.source()
-            if (source.request(256 * 1024L + 1)) throw IOException("Thông tin cập nhật quá lớn.")
-            return Json.parseToJsonElement(source.readUtf8()) as? JsonObject
-                ?: throw IOException("Thông tin cập nhật không hợp lệ.")
+            val maxBytes = if (debugChannel && url == releaseUrl) 512 * 1024L else 256 * 1024L
+            if (source.request(maxBytes + 1)) throw IOException("Thông tin cập nhật quá lớn.")
+            return Json.parseToJsonElement(source.readUtf8())
         }
     }
 
@@ -115,7 +143,10 @@ internal class AppUpdates(private val context: Context) {
     val versionName: String = installed.versionName.orEmpty()
     val versionCode = PackageInfoCompat.getLongVersionCode(installed)
     val revision: String = context.getString(com.novel.book.app.R.string.update_build_revision)
+    val githubDebug = context.packageName == GITHUB_DEBUG_PACKAGE &&
+        context.resources.getBoolean(com.novel.book.app.R.bool.debug_ota_enabled)
     val releasePage: String? = when (context.packageName) {
+        GITHUB_DEBUG_PACKAGE -> if (githubDebug) "$REPOSITORY_URL/releases" else null
         "com.novel.book.app" -> "$REPOSITORY_URL/releases"
         GITHUB_PREVIEW_PACKAGE -> "$REPOSITORY_URL/releases/tag/$GITHUB_PREVIEW_TAG"
         else -> null
@@ -128,6 +159,12 @@ internal class AppUpdates(private val context: Context) {
         .callTimeout(5, TimeUnit.MINUTES)
         .build()
     private val feed = when (context.packageName) {
+        GITHUB_DEBUG_PACKAGE -> if (githubDebug) AppUpdateFeed(
+            "https://api.github.com/repos/$REPOSITORY/releases?per_page=30",
+            "$REPOSITORY_URL/releases/download",
+            client,
+            debugChannel = true,
+        ) else null
         "com.novel.book.app.ota.ui" -> AppUpdateFeed("$TEST_ORIGIN/latest.json", TEST_ORIGIN, client)
         GITHUB_PREVIEW_PACKAGE -> AppUpdateFeed(
             "https://api.github.com/repos/$REPOSITORY/releases/tags/$GITHUB_PREVIEW_TAG",
@@ -145,6 +182,10 @@ internal class AppUpdates(private val context: Context) {
 
     suspend fun check(): UpdateCheck = withContext(Dispatchers.IO) {
         feed?.check(versionCode) ?: UpdateCheck.UnsupportedBuild
+    }
+
+    suspend fun removeInstalledApks() = withContext(Dispatchers.IO) {
+        deleteInstalledUpdateApks(directory, versionCode)
     }
 
     suspend fun storageSize(): Long = withContext(Dispatchers.IO) {
@@ -273,5 +314,14 @@ internal class AppUpdates(private val context: Context) {
         } else {
             PackageManager.GET_SIGNATURES
         }
+    }
+}
+
+private val cachedApkName = Regex("""([0-9]+)-[a-f0-9]{64}\.apk""")
+
+internal fun deleteInstalledUpdateApks(directory: File, installedCode: Long) {
+    directory.listFiles().orEmpty().forEach { apk ->
+        val downloadedCode = cachedApkName.matchEntire(apk.name)?.groupValues?.get(1)?.toLongOrNull()
+        if (downloadedCode != null && downloadedCode <= installedCode && apk.isFile) apk.delete()
     }
 }

@@ -700,7 +700,9 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ---------- player open/close ----------
-    fun openPlayer(story: Story) {
+    fun openPlayer(story: Story) = openPlayer(story, exactChapter = false)
+
+    private fun openPlayer(story: Story, exactChapter: Boolean) {
         val url = story.chapterUrl ?: story.storyUrl
         if (story.id == placeholderStory.id || url == null) { openPaste(); return }
         // Chon DUNG truyen dang nghe (bam mini-player, bam lai trong thu vien,
@@ -708,7 +710,10 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         // KHONG dung tieng. Am thanh chay lien mach tuyet doi.
         val cur = s.activeStory
         val hasOpenChapter = s.sentences.isNotEmpty() || s.comicImages.isNotEmpty() || s.isBuffering || s.chapterLoadError != null
-        if (cur?.id == story.id && hasOpenChapter) {
+        if (cur?.id == story.id && hasOpenChapter &&
+            (!exactChapter || (cur.isComic == story.isComic &&
+                StoryIds.chapterKey(cur.chapterUrl) == StoryIds.chapterKey(url)))
+        ) {
             _ui.update { it.copy(isPlayerOpen = true, hiddenMiniPlayerStoryId = null, sheet = null) }
             return
         }
@@ -729,7 +734,13 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             )
         }
         // Chon truyen KHAC -> doc luon truyen vua chon.
-        loadChapter(url, autoPlay = !story.isComic, baseStory = story, resumeSentence = resumeIdx)
+        loadChapter(
+            url,
+            autoPlay = !story.isComic,
+            baseStory = story,
+            resumeSentence = resumeIdx,
+            chapterNumberHint = story.currentChapter.takeIf { exactChapter },
+        )
     }
 
     fun browserUrl(): String = com.novel.book.app.engine.BrowserOpenPolicy.resolve(
@@ -842,24 +853,21 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         val requestedStory = baseStory ?: previous.activeStory
         val chapterUrlKey = StoryIds.chapterKey(url)
         val normRequestedUrl = StoryIds.normalizeUrl(url)
-        val knownTitle = requestedStory?.takeIf {
-            val k = StoryIds.chapterKey(it.chapterUrl)
-            (chapterUrlKey.isNotBlank() && k == chapterUrlKey) || StoryIds.normalizeUrl(it.chapterUrl) == normRequestedUrl
-        }?.chapterTitle.orEmpty()
-            .ifBlank {
-                previous.chapterItems.firstOrNull {
-                    (chapterUrlKey.isNotBlank() && StoryIds.chapterKey(it.url) == chapterUrlKey) ||
-                        StoryIds.normalizeUrl(it.url) == normRequestedUrl
-                }?.title.orEmpty()
-            }
+        val isRequestedComic = requestedStory?.isComic == true
+        fun matchesRequestedChapter(candidate: String?): Boolean =
+            (chapterUrlKey.isNotBlank() && StoryIds.chapterKey(candidate) == chapterUrlKey) ||
+                (!isRequestedComic && StoryIds.normalizeUrl(candidate) == normRequestedUrl)
+
         val tocIdxAtRequest = if (baseStory == null || preserveTocWhenBaseProvided) {
-            val byKey = if (chapterUrlKey.isNotBlank()) {
-                previous.tocUrls.indexOfFirst { StoryIds.chapterKey(it) == chapterUrlKey }
-            } else -1
-            if (byKey >= 0) byKey else previous.tocUrls.indexOfFirst { StoryIds.normalizeUrl(it) == normRequestedUrl }
+            val byKey = comicChapterIndex(previous.tocUrls, url)
+            if (byKey >= 0 || isRequestedComic) byKey
+            else previous.tocUrls.indexOfFirst { StoryIds.normalizeUrl(it) == normRequestedUrl }
         } else {
             -1
         }
+        val knownTitle = (if (isRequestedComic) previous.tocTitles.getOrNull(tocIdxAtRequest).orEmpty() else "")
+            .ifBlank { requestedStory?.takeIf { matchesRequestedChapter(it.chapterUrl) }?.chapterTitle.orEmpty() }
+            .ifBlank { previous.chapterItems.firstOrNull { matchesRequestedChapter(it.url) }?.title.orEmpty() }
         val epubRef = parseEpubRef(url)
         val requestedNumber = epubRef?.second?.plus(1) ?: chapterNumberHint
             ?: (if (tocIdxAtRequest >= 0) tocIdxAtRequest + 1 else null)
@@ -925,9 +933,6 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                 val res = JSONObject(responseJson)
                 if (!isActive) return@launch
                 val content = res.optString("content", "")
-                val chTitle = res.optString("title", "").ifBlank { knownTitle }
-                val storyTitle = Cleaner.cleanStoryTitle(res.optString("story_title"), chTitle)
-                    .ifBlank { Cleaner.cleanStoryTitle(requestedStory?.title.orEmpty(), chTitle) }
                 val tocNext = if (tocIdxAtRequest >= 0) previous.tocUrls.getOrNull(tocIdxAtRequest + 1) else null
                 val tocPrev = if (tocIdxAtRequest > 0) previous.tocUrls.getOrNull(tocIdxAtRequest - 1) else null
                 val nextUrl = (res.chapterLink("next_url") ?: tocNext)?.takeUnless { it == url }
@@ -947,6 +952,11 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                 if (isComicChapter && comicImages.isEmpty()) {
                     throw ApiError(422, "Chương truyện tranh không có hình ảnh để hiển thị")
                 }
+
+                val chapterResponseTitle = res.optString("title").ifBlank { knownTitle }
+                val chTitle = if (isComicChapter) knownTitle.ifBlank { chapterResponseTitle } else chapterResponseTitle
+                val storyTitle = Cleaner.cleanStoryTitle(res.optString("story_title"), chTitle)
+                    .ifBlank { Cleaner.cleanStoryTitle(requestedStory?.title.orEmpty(), chTitle) }
 
                 val base=requestedStory;val isEpub=epubRef!=null||base?.sourceType==StorySourceType.EPUB
                 val stableStoryUrl=if(isEpub)null else base?.storyUrl?:res.optString("story_url").takeIf{it.isNotBlank()}?:ReadingEngine.resolveStoryUrl(chapterUrl).ifBlank{null}
@@ -1091,8 +1101,8 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                 val targetChapter = chapterNumberHint ?: requestedNumber
                 // Like NovelBook's Ljfc.g(force=true) fallback: if an online chapter link returned empty/failed
                 // (e.g., site changed chapter URL slugs), refresh TOC once to look up the updated link.
-                val refreshedChapterUrl = if (epubRef == null && browserChapter == null && allowTocRefresh &&
-                    !accessCheckRequired && requestedStory?.sourceType != StorySourceType.EPUB
+                val refreshedChapterUrl = if (!isRequestedComic && epubRef == null && browserChapter == null &&
+                    allowTocRefresh && !accessCheckRequired && requestedStory?.sourceType != StorySourceType.EPUB
                 ) {
                     val targetStoryUrl = requestedStory?.storyUrl?.takeIf { it.isNotBlank() }
                         ?: ReadingEngine.resolveStoryUrl(url).takeIf { it.isNotBlank() }
@@ -1123,7 +1133,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                     }
                     return@launch
                 }
-                val backup = if (browserChapter == null && allowSourceFallback && !accessCheckRequired &&
+                val backup = if (!isRequestedComic && browserChapter == null && allowSourceFallback && !accessCheckRequired &&
                     failedStory?.sourceType == StorySourceType.ONLINE
                 )
                     findBackupChapter(failedStory, targetChapter) else null
@@ -1433,6 +1443,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         val curKey = StoryIds.chapterKey(story.chapterUrl)
         val curNorm = StoryIds.normalizeUrl(story.chapterUrl)
         val existingIdx = when {
+            story.isComic -> comicChapterIndex(s.tocUrls, story.chapterUrl)
             curKey.isNotBlank() -> s.tocUrls.indexOfFirst { StoryIds.chapterKey(it) == curKey }
                 .takeIf { it >= 0 } ?: s.tocUrls.indexOfFirst { StoryIds.normalizeUrl(it) == curNorm }
             curNorm.isNotBlank() -> s.tocUrls.indexOfFirst { StoryIds.normalizeUrl(it) == curNorm }
@@ -1471,7 +1482,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         // falling back to local listening history if TOC wasn't cached yet.
         val hydratedJson = targetStoryUrl?.let { ReadingEngine.cachedTocJson(it) }
             ?: story.chapterUrl?.let { ReadingEngine.cachedTocJson(it) }
-        if (hydratedJson == null) {
+        if (hydratedJson == null && !story.isComic) {
             loadCurrentChapterOnly(story)
         }
         if (targetStoryUrl.isNullOrBlank() && hydratedJson == null) return
@@ -1490,7 +1501,9 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                     val u = ch.optString("url").trim()
                     if (u.isBlank()) continue
                     urls += u
-                    titles += ch.optString("title").ifBlank { chapTitle(urls.size) }
+                    titles += ch.optString("title").ifBlank {
+                        if (story.isComic) "" else chapTitle(urls.size)
+                    }
                     lockedFlags += ch.optBoolean("locked", false)
                     sections += ch.optString("section")
                 }
@@ -1501,12 +1514,14 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                     StoryIds.chapterKey(rawUrl).ifBlank { StoryIds.normalizeUrl(rawUrl) }
                 }
                 val foundIdx = when {
+                    story.isComic -> comicChapterIndex(urls, story.chapterUrl)
                     curKey.isNotBlank() -> urls.indexOfFirst { StoryIds.chapterKey(it) == curKey }
                         .takeIf { it >= 0 } ?: urls.indexOfFirst { StoryIds.normalizeUrl(it) == curNorm }
                     curNorm.isNotBlank() -> urls.indexOfFirst { StoryIds.normalizeUrl(it) == curNorm }
                     else -> -1
                 }
-                val resolvedIdx = if (foundIdx >= 0) foundIdx else (story.currentChapter - 1).coerceIn(0, urls.lastIndex)
+                val resolvedIdx = if (foundIdx >= 0 || story.isComic) foundIdx
+                    else (story.currentChapter - 1).coerceIn(0, urls.lastIndex)
                 val chapterItems = urls.mapIndexed { idx, chUrl ->
                     val chKey = StoryIds.chapterKey(chUrl)
                     val hist = historyByUrl[chKey] ?: historyByUrl[StoryIds.normalizeUrl(chUrl)]
@@ -1516,7 +1531,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                     }.getOrDefault(ChapterListenStatus.UNPLAYED)
                     ChapterUiModel(
                         index = idx + 1,
-                        title = titles[idx],
+                        title = titles[idx].ifBlank { "Chương" },
                         url = chUrl,
                         chapterId = StoryIds.chapterId(chUrl, idx + 1),
                         status = if (idx == resolvedIdx && status == ChapterListenStatus.UNPLAYED) {
@@ -1542,7 +1557,9 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                     var enrichedActive: Story? = null
                     _ui.update { cur ->
                         val active = cur.activeStory
-                        if (active == null || active.id != story.id || active.chapterUrl != story.chapterUrl || cur.sentences.isEmpty()) return@update cur
+                        if (active == null || active.id != story.id || active.chapterUrl != story.chapterUrl ||
+                            (cur.sentences.isEmpty() && cur.comicImages.isEmpty())
+                        ) return@update cur
                         val mergedTitle = when {
                             active.title.isBlank() || active.title == "Truyện" || active.title == "Truyện từ trình duyệt" ->
                                 tocTitle.ifBlank { active.title }
@@ -1552,7 +1569,8 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                         val mergedAuthor = if (active.author.isBlank() || active.author == active.source) {
                             tocAuthor.ifBlank { active.author }
                         } else active.author
-                        val mergedChTitle = active.chapterTitle.ifBlank { currentTocTitle }
+                        val mergedChTitle = if (active.isComic) currentTocTitle.ifBlank { active.chapterTitle }
+                            else active.chapterTitle.ifBlank { currentTocTitle }
                         val nextStory = active.copy(
                             title = mergedTitle,
                             author = mergedAuthor,
@@ -1592,7 +1610,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                     runCatching { applyTocJson(JSONObject(hydratedJson)) }
                 }
                 if (!targetStoryUrl.isNullOrBlank()) {
-                    val res = JSONObject(ReadingEngine.toc(targetStoryUrl, forceRefresh = false))
+                    val res = JSONObject(ReadingEngine.toc(targetStoryUrl, forceRefresh = false, extensionId = story.extensionId))
                     val applied = applyTocJson(res)
                     if (!applied && story.coverUrl.isBlank()) {
                         launchRefreshOnlineMeta(story.id, targetStoryUrl)
@@ -1653,6 +1671,16 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun adjacentChapterUrl(direction: Int): String? {
         val story = s.activeStory ?: return null
+        if (story.isComic) {
+            val index = comicChapterIndex(s.tocUrls, story.chapterUrl)
+            if (index >= 0 && s.tocTitles.size == s.tocUrls.size) {
+                return comicNeighborIndex(s.tocTitles, index, direction)?.let(s.tocUrls::get)
+            }
+            // A source-provided link cannot establish the language when the TOC is missing.
+            if (comicChapterLanguage(story.chapterTitle) != null) return null
+            val direct = if (direction > 0) story.nextUrl else story.prevUrl
+            return direct?.takeIf { it.isNotBlank() && it != "null" && it != story.chapterUrl }
+        }
         val curKey = StoryIds.chapterKey(story.chapterUrl)
         val curNorm = StoryIds.normalizeUrl(story.chapterUrl)
         if ((curKey.isNotBlank() || curNorm.isNotBlank()) && s.tocUrls.isNotEmpty()) {
@@ -1706,13 +1734,17 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         chapterLoadJob = viewModelScope.launch(Dispatchers.IO) {
             try {
                 ensureReady()
-                val res = JSONObject(ReadingEngine.toc(storyUrl, forceRefresh = direction > 0))
+                val res = JSONObject(ReadingEngine.toc(storyUrl, forceRefresh = direction > 0, extensionId = story.extensionId))
                 val arr = res.optJSONArray("chapters")
                 val urls = ArrayList<String>(arr?.length() ?: 0)
+                val titles = ArrayList<String>(arr?.length() ?: 0)
                 if (arr != null) {
                     for (i in 0 until arr.length()) {
-                        val u = arr.optJSONObject(i)?.optString("url").orEmpty().trim()
-                        if (u.isNotBlank()) urls += u
+                        val chapter = arr.optJSONObject(i) ?: continue
+                        val u = chapter.optString("url").trim()
+                        if (u.isBlank()) continue
+                        urls += u
+                        titles += chapter.optString("title")
                     }
                 }
                 val curKey = StoryIds.chapterKey(story.chapterUrl)
@@ -1723,16 +1755,21 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                 }.let { found ->
                     if (found >= 0) found else (story.currentChapter - 1).coerceIn(0, (urls.size - 1).coerceAtLeast(0))
                 }
-                val targetUrl = urls.getOrNull(idx + direction)?.takeIf { it.isNotBlank() && it != story.chapterUrl }
+                val targetIndex = if (story.isComic) {
+                    comicNeighborIndex(titles, comicChapterIndex(urls, story.chapterUrl), direction)
+                } else {
+                    idx + direction
+                }
+                val targetUrl = targetIndex?.let(urls::getOrNull)?.takeIf { it != story.chapterUrl }
                 withContext(Dispatchers.Main) {
                     chapterLoadJob = null
-                    if (targetUrl != null) {
+                    if (targetUrl != null && targetIndex != null) {
                         markCurrentChapter(completed = false)
                         loadChapter(
                             url = targetUrl,
                             autoPlay = wasPlaying,
                             chapterDelta = direction,
-                            chapterNumberHint = idx + direction + 1,
+                            chapterNumberHint = targetIndex + 1,
                         )
                     } else {
                         _ui.update { it.copy(isBuffering = false) }
@@ -4324,6 +4361,12 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
 
     fun markClipboardEmpty() = _ui.update { it.copy(paste = it.paste.copy(clipErr = true)) }
     fun clearPasteResult() = _ui.update { it.copy(paste = it.paste.copy(result = null)) }
+
+    fun openPastedStory() {
+        val story = s.paste.result?.story ?: return
+        closePaste()
+        openPlayer(story, exactChapter = true)
+    }
 
     fun analyzeLink(link: String) {
         val url = UrlPolicy.normalizeHttpOrHttps(link)

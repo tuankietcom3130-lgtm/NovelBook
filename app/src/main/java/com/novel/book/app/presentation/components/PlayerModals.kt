@@ -76,6 +76,9 @@ import com.novel.book.app.model.StoryIds
 import com.novel.book.app.model.StorySourceType
 import com.novel.book.app.model.VoiceOption
 import com.novel.book.app.model.chapTitle
+import com.novel.book.app.presentation.comicChapterLanguage
+import com.novel.book.app.presentation.comicChapterLabel
+import com.novel.book.app.presentation.comicChapterMatchesQuery
 import com.novel.book.app.presentation.PlayerViewModel
 import com.novel.book.app.presentation.UiState
 import com.novel.book.app.presentation.useReaderWideLayout
@@ -177,11 +180,6 @@ private fun PlayerSheetColumn(content: @Composable ColumnScope.() -> Unit) {
     )
 }
 
-private val chapterLanguagePattern = Regex("""^(?:\[([A-Z]{2,3}(?:-[A-Z]{2})?)\])| · ([A-Z]{2,3}(?:-[A-Z]{2})?)$""")
-
-internal fun comicChapterLanguage(title: String): String? =
-    chapterLanguagePattern.find(title)?.groupValues?.drop(1)?.firstOrNull(String::isNotBlank)
-
 @Composable
 internal fun ComicChapterLanguagePicker(languages: List<String>, activeLanguage: String?, onSelect: (String?) -> Unit) {
     if (languages.isEmpty()) return
@@ -208,7 +206,7 @@ private fun ChapterListSheetContent(vm: PlayerViewModel, ui: UiState) {
     val cs = MiuixTheme.colorScheme
     val isComic = ui.activeStory?.isComic == true
     var searchQuery by remember { mutableStateOf("") }
-    val allItems = remember(ui.chapterItems, ui.chapterFilter, ui.tocTitles, ui.chapterNumber) {
+    val allItems = remember(ui.chapterItems, ui.chapterFilter, ui.tocTitles, ui.chapterNumber, isComic) {
         if (ui.chapterItems.isNotEmpty() || ui.chapterFilter != ChapterFilter.ALL) {
             vm.filteredChapterItems()
         } else {
@@ -216,12 +214,14 @@ private fun ChapterListSheetContent(vm: PlayerViewModel, ui: UiState) {
                 ui.tocTitles.mapIndexed { i, t ->
                     ChapterUiModel(
                         index = i + 1,
-                        title = t.ifBlank { chapTitle(i + 1) },
+                        title = t.ifBlank { if (isComic) "Chương" else chapTitle(i + 1) },
                         url = ui.tocUrls.getOrNull(i) ?: "",
                         chapterId = StoryIds.chapterId(ui.tocUrls.getOrNull(i), i + 1),
                         isCurrent = i + 1 == ui.chapterNumber,
                     )
                 }
+            } else if (isComic) {
+                emptyList()
             } else {
                 val start = (ui.chapterNumber - 3).coerceAtLeast(1)
                 (start until start + 8).map { n ->
@@ -242,14 +242,17 @@ private fun ChapterListSheetContent(vm: PlayerViewModel, ui: UiState) {
         }.toMap() else emptyMap()
     }
     val languages = remember(chapterLanguages) { chapterLanguages.values.distinct().sorted() }
-    var selectedLanguage by remember(ui.activeStory?.id) { mutableStateOf<String?>(null) }
+    val currentLanguage = if (isComic) comicChapterLanguage(ui.comicChapterLabel) else null
+    var selectedLanguage by remember(ui.activeStory?.id, ui.activeStory?.chapterUrl, currentLanguage) {
+        mutableStateOf(currentLanguage)
+    }
     val activeLanguage = selectedLanguage?.takeIf { it in languages }
     val items = remember(allItems, searchQuery, isComic, activeLanguage, chapterLanguages) {
         val q = searchQuery.trim().lowercase()
         allItems.filter { item ->
             (activeLanguage == null || chapterLanguages[item.index] == activeLanguage) &&
-                (q.isEmpty() || item.title.lowercase().contains(q) ||
-                    (!isComic && "chương ${item.index}".contains(q)))
+                (if (isComic) comicChapterMatchesQuery(item.title, q)
+                else q.isEmpty() || item.title.lowercase().contains(q) || "chương ${item.index}".contains(q))
         }
     }
     val listState = rememberLazyListState()
@@ -306,7 +309,9 @@ private fun ChapterListSheetContent(vm: PlayerViewModel, ui: UiState) {
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    "Không tìm thấy chương phù hợp",
+                    if (isComic && allItems.isEmpty() && ui.chapterFilter == ChapterFilter.ALL) {
+                        "Chưa có danh sách chương"
+                    } else "Không tìm thấy chương phù hợp",
                     style = MiuixTheme.textStyles.body1,
                     color = cs.onSurfaceVariantSummary,
                 )
@@ -1022,7 +1027,10 @@ fun PasteLinkDialog(vm: PlayerViewModel, ui: UiState) {
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
-                                    result.story.author.ifBlank { result.source },
+                                    listOf(
+                                        if (result.story.isComic) "Truyện tranh" else "Truyện chữ",
+                                        result.story.author.ifBlank { result.source },
+                                    ).filter(String::isNotBlank).joinToString(" · "),
                                     style = MiuixTheme.textStyles.body2,
                                     color = cs.onSurfaceVariantSummary,
                                     maxLines = 2,
@@ -1032,11 +1040,8 @@ fun PasteLinkDialog(vm: PlayerViewModel, ui: UiState) {
                         }
                     }
                     TextButton(
-                        text = "Nghe ngay",
-                        onClick = {
-                            vm.closePaste()
-                            vm.openPlayer(result.story)
-                        },
+                        text = if (result.story.isComic) "Đọc ngay" else "Nghe ngay",
+                        onClick = vm::openPastedStory,
                         modifier = Modifier.fillMaxWidth(),
                         colors = ButtonDefaults.textButtonColorsPrimary(),
                     )

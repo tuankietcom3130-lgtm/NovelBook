@@ -91,6 +91,7 @@ import com.novel.book.app.presentation.ReaderPageBackdrop
 import com.novel.book.app.presentation.ReaderTopAppBar
 import com.novel.book.app.presentation.ReaderBottomSheet
 import com.novel.book.app.presentation.UiState
+import com.novel.book.app.presentation.canNavigateComicChapter
 import com.novel.book.app.presentation.comicChapterLabel
 import com.novel.book.app.presentation.components.ReaderIcons
 import com.novel.book.app.presentation.openStoryDetail
@@ -659,10 +660,9 @@ private fun WebtoonViewport(
             item(key = ChapterEndItemKey) {
                 ComicChapterEndCard(
                     story = story,
-                    chapterNumber = ui.chapterNumber,
                     chapterTitle = ui.comicChapterLabel,
-                    hasPrev = !story.prevUrl.isNullOrBlank() || ui.chapterNumber > 1,
-                    hasNext = !story.nextUrl.isNullOrBlank() || (story.totalChapters > 0 && ui.chapterNumber < story.totalChapters),
+                    hasPrev = ui.canNavigateComicChapter(-1),
+                    hasNext = ui.canNavigateComicChapter(1),
                     onPrevChapter = onPrevChapter,
                     onNextChapter = onNextChapter,
                     onReloadChapter = onReloadChapter,
@@ -906,7 +906,6 @@ private fun ComicImagePage(
 @Composable
 private fun ComicChapterEndCard(
     story: Story,
-    chapterNumber: Int,
     chapterTitle: String,
     hasPrev: Boolean,
     hasNext: Boolean,
@@ -928,7 +927,7 @@ private fun ComicChapterEndCard(
                 .padding(horizontal = 20.dp, vertical = 20.dp),
         ) {
             Text(
-                text = "Hết ${chapterTitle.ifBlank { "Chương $chapterNumber" }}",
+                text = "Hết $chapterTitle",
                 style = MiuixTheme.textStyles.title4,
                 fontWeight = FontWeight.SemiBold,
                 textAlign = TextAlign.Center,
@@ -1020,7 +1019,10 @@ private fun ComicBottomHudDock(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                ComicDockButton(ReaderIcons.ChevronBackward, "Chương trước", onPrevChapter, Modifier.weight(1f))
+                ComicDockButton(
+                    ReaderIcons.ChevronBackward, "Chương trước", onPrevChapter, Modifier.weight(1f),
+                    enabled = ui.canNavigateComicChapter(-1),
+                )
                 ComicDockButton(ReaderIcons.ListView, "Mục lục", onOpenChapters, Modifier.weight(1f))
                 if (ui.comicReadingMode == ComicReadingMode.WEBTOON) {
                     ComicDockButton(
@@ -1032,7 +1034,10 @@ private fun ComicBottomHudDock(
                     )
                 }
                 ComicDockButton(ReaderIcons.Tune, "Cài đặt đọc", onOpenSettings, Modifier.weight(1f))
-                ComicDockButton(ReaderIcons.ChevronForward, "Chương sau", onNextChapter, Modifier.weight(1f))
+                ComicDockButton(
+                    ReaderIcons.ChevronForward, "Chương sau", onNextChapter, Modifier.weight(1f),
+                    enabled = ui.canNavigateComicChapter(1),
+                )
             }
         }
     }
@@ -1056,15 +1061,20 @@ private fun ComicDockButton(
     onClick: () -> Unit,
     modifier: Modifier,
     active: Boolean = false,
+    enabled: Boolean = true,
 ) {
     val colors = MiuixTheme.colorScheme
     Box(modifier, contentAlignment = Alignment.Center) {
-        IconButton(onClick = onClick, minWidth = 44.dp, minHeight = 44.dp) {
+        IconButton(onClick = onClick, enabled = enabled, minWidth = 44.dp, minHeight = 44.dp) {
             Icon(
                 icon,
                 contentDescription = label,
                 modifier = Modifier.size(22.dp),
-                tint = if (active) colors.primary else colors.onSurface,
+                tint = when {
+                    !enabled -> colors.onSurface.copy(alpha = 0.38f)
+                    active -> colors.primary
+                    else -> colors.onSurface
+                },
             )
         }
     }

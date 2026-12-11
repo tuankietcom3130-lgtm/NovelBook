@@ -250,9 +250,22 @@ data class UiState(
 )
 
 internal val UiState.comicChapterLabel: String
-    get() = (if (isBuffering) "" else tocTitles.getOrNull(chapterNumber - 1).orEmpty()).trim()
-        .ifBlank { chapterTitle.trim() }
-        .ifBlank { "Chương $chapterNumber" }
+    get() {
+        val activeIndex = if (isBuffering) -1 else comicChapterIndex(tocUrls, activeStory?.chapterUrl)
+        return tocTitles.getOrNull(activeIndex).orEmpty().trim()
+            .ifBlank { chapterTitle.trim() }
+            .ifBlank { "Chương" }
+    }
+
+internal fun UiState.canNavigateComicChapter(direction: Int): Boolean {
+    val story = activeStory ?: return false
+    val index = comicChapterIndex(tocUrls, story.chapterUrl)
+    if (index >= 0 && tocTitles.size == tocUrls.size) {
+        return comicNeighborIndex(tocTitles, index, direction) != null
+    }
+    return if (direction > 0) !story.nextUrl.isNullOrBlank() || story.totalChapters > 1
+        else !story.prevUrl.isNullOrBlank() || chapterNumber > 1
+}
 
 @Composable
 fun <T> StateFlow<T>.collectAsStateSafe(): State<T> = collectAsStateWithLifecycle()

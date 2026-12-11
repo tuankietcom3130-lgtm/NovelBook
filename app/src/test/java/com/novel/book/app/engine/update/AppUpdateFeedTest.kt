@@ -78,8 +78,48 @@ class AppUpdateFeedTest {
         assertEquals(4, server.requestCount)
     }
 
+    @Test
+    fun debugChannelSelectsTheNewestCompleteDebugPrerelease() = withFeed(debugChannel = true) { server, feed ->
+        val newest = "v0.0-debug-1000003"
+        val older = "v0.0-debug-1000002"
+        val incomplete = "v0.0-debug-1000004"
+        server.enqueue(MockResponse().setBody(
+            "[" + listOf(
+                releaseJson,
+                debugReleaseJson(incomplete, includeApk = false),
+                debugReleaseJson(older),
+                debugReleaseJson(newest),
+            ).joinToString(",") + "]",
+        ))
+        server.enqueue(MockResponse().setBody(
+            """{"versionCode":1000003,"apk":"NovelBook-$newest.apk","sha256":"$checksum"}""",
+        ))
+
+        val available = feed.check(installedCode = 1_000_002) as UpdateCheck.Available
+        assertEquals(newest, available.update.tag)
+        assertEquals("/latest.json", server.takeRequest().path)
+        assertEquals("/$newest/update.json", server.takeRequest().path)
+    }
+
+    @Test
+    fun debugChannelRejectsVersionMetadataThatDisagreesWithTheTag() = withFeed(debugChannel = true) { server, feed ->
+        val tag = "v0.0-debug-1000002"
+        server.enqueue(MockResponse().setBody("[${debugReleaseJson(tag)}]"))
+        server.enqueue(MockResponse().setBody(
+            """{"versionCode":1000003,"apk":"NovelBook-$tag.apk","sha256":"$checksum"}""",
+        ))
+        assertThrows(IOException::class.java) { feed.check(installedCode = 1_000_001) }
+    }
+
+    private fun debugReleaseJson(tag: String, includeApk: Boolean = true): String {
+        val assets = if (includeApk) """{"name":"update.json"},{"name":"NovelBook-$tag.apk"}"""
+            else """{"name":"update.json"}"""
+        return """{"tag_name":"$tag","prerelease":true,"assets":[$assets]}"""
+    }
+
     private fun withFeed(
         prereleaseTag: String? = null,
+        debugChannel: Boolean = false,
         test: (MockWebServer, AppUpdateFeed) -> Unit,
     ) {
         MockWebServer().use { server ->
@@ -89,6 +129,7 @@ class AppUpdateFeedTest {
                 server.url("/").toString().removeSuffix("/"),
                 OkHttpClient(),
                 prereleaseTag = prereleaseTag,
+                debugChannel = debugChannel,
             )
             test(server, feed)
         }

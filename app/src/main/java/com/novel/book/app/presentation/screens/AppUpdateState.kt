@@ -34,9 +34,10 @@ internal class AppUpdateState(private val context: Context, private val scope: C
     private val prefs = context.getSharedPreferences("app_updates", Context.MODE_PRIVATE)
     val versionName = updater.versionName
     val versionCode = updater.versionCode
-    private val lastCheckKey = if (updater.githubPreview) "last_check_$versionCode" else "last_check"
+    private val lastCheckKey = if (updater.githubPreview || updater.githubDebug) "last_check_$versionCode" else "last_check"
     val revision = updater.revision
     val channelName = when {
+        updater.githubDebug -> "Debug trên GitHub"
         updater.testBuild -> "Thử nghiệm OTA nội bộ"
         updater.githubPreview -> "Thử nghiệm OTA trên GitHub"
         else -> "Ổn định"
@@ -73,7 +74,10 @@ internal class AppUpdateState(private val context: Context, private val scope: C
     val busy: Boolean get() = checking || downloading || clearing
 
     init {
-        scope.launch { storedBytes = updater.storageSize() }
+        scope.launch {
+            updater.removeInstalledApks()
+            storedBytes = updater.storageSize()
+        }
     }
 
     fun changeFrequency(value: UpdateFrequency) {

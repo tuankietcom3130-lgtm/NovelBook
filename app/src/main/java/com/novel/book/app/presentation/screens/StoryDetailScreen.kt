@@ -69,7 +69,8 @@ import com.novel.book.app.presentation.comicChapterLabel
 import com.novel.book.app.presentation.closeStoryDetail
 import com.novel.book.app.presentation.components.CoverArt
 import com.novel.book.app.presentation.components.ComicChapterLanguagePicker
-import com.novel.book.app.presentation.components.comicChapterLanguage
+import com.novel.book.app.presentation.comicChapterLanguage
+import com.novel.book.app.presentation.comicChapterMatchesQuery
 import com.novel.book.app.presentation.components.ReaderIcons
 import com.novel.book.app.presentation.components.ReaderPlayPauseIcon
 import com.novel.book.app.presentation.components.ReaderMenuAction
@@ -152,7 +153,8 @@ fun StoryDetailScreen(
         val q = detail.chapterSearchQuery.trim().lowercase()
         base.filter { ch ->
             (chapterLanguage == null || comicChapterLanguage(ch.title) == chapterLanguage) &&
-                (q.isEmpty() || ch.title.lowercase().contains(q) ||
+                (if (story.isComic) comicChapterMatchesQuery(ch.title, q)
+                else q.isEmpty() || ch.title.lowercase().contains(q) ||
                     "chương ${ch.index}".contains(q) || ch.index.toString().contains(q))
         }
     }

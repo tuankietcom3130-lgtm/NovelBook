@@ -6,6 +6,15 @@ plugins {
 
 def miuixVersion = "0.9.5-rc05"
 
+def otaTestVersionCode = providers.gradleProperty("otaTestVersionCode").map { it.toInteger() }.orNull
+
+def debugOtaVersionCode = providers.gradleProperty("debugOtaVersionCode").map { it.toInteger() }.orNull
+def debugStorePath = providers.environmentVariable("NOVELBOOK_DEBUG_KEYSTORE_PATH").orNull
+if (debugOtaVersionCode != null && (debugOtaVersionCode < 1_000_000 || debugStorePath == null ||
+    otaTestVersionCode != null)) {
+    throw new GradleException("Debug OTA requires a version code of at least 1000000 and its fixed debug keystore")
+}
+
 android {
     namespace = "com.novel.book.app"
     compileSdk {
@@ -38,8 +47,6 @@ android {
         ? ("com.googleusercontent.apps." + googleOAuthClientId.replace(".apps.googleusercontent.com", ""))
         : null
 
-    def otaTestVersionCode = providers.gradleProperty("otaTestVersionCode").map { it.toInteger() }.orNull
-
     def otaGithubVersionCode = providers.gradleProperty("otaGithubVersionCode").map { it.toInteger() }.orNull
     if (otaGithubVersionCode != null && otaGithubVersionCode <= 0) {
         throw new GradleException("otaGithubVersionCode must be positive")
@@ -53,6 +60,7 @@ android {
         versionCode = otaGithubVersionCode ?: otaTestVersionCode ?: 116
         versionName = otaGithubVersionCode != null ? "0.0-ota-github-${otaGithubVersionCode}" :
             (otaTestVersionCode == null ? "0.21" : "0.0-ota-${otaTestVersionCode}")
+        resValue "bool", "debug_ota_enabled", "false"
         resValue "string", "update_build_revision",
             providers.environmentVariable("GITHUB_SHA").getOrElse("").take(12)
         resValue "string", "adblock_extension_download_url",
@@ -80,7 +88,6 @@ android {
     }
 
     signingConfigs {
-        def debugStorePath = providers.environmentVariable("NOVELBOOK_DEBUG_KEYSTORE_PATH").orNull
         if (debugStorePath) {
             debug {
                 storeFile = file(debugStorePath)
@@ -102,6 +109,10 @@ android {
     buildTypes {
         debug {
             applicationIdSuffix = otaTestVersionCode == null ? ".debug" : ".ota.ui"
+            if (debugOtaVersionCode != null) {
+                versionNameSuffix = "-debug.${debugOtaVersionCode - 1_000_000}"
+                resValue "bool", "debug_ota_enabled", "true"
+            }
             if (googleOAuthRedirectScheme == null) {
                 def debugScheme = defaultConfig.applicationId + applicationIdSuffix
                 resValue "string", "google_oauth_redirect_scheme", debugScheme
@@ -216,6 +227,14 @@ dependencies {
     testImplementation "io.github.dokar3:quickjs-kt-jvm:1.0.15"
 
     debugImplementation "androidx.compose.ui:ui-tooling"
+}
+
+if (debugOtaVersionCode != null) {
+    androidComponents {
+        onVariants(selector().withBuildType("debug")) { variant ->
+            variant.outputs.each { output -> output.versionCode.set(debugOtaVersionCode) }
+        }
+    }
 }
 
 configurations.configureEach { cfg ->

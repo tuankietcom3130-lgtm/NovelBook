@@ -659,9 +659,8 @@ object ReadingEngine {
                 "Chưa có extension NovelBook nào hỗ trợ trang này. Hãy cài đặt hoặc bật extension phù hợp.",
             )
         // PRIORITY 1: Autonomous extension with `script.open` (`open.js`) -> Extension has 100% control!
-        if (!ext.scripts.open.isNullOrBlank() &&
-            !com.novel.book.app.engine.extensions.NovelBookExtensionPolicy.isComicType(ext.metadata.type)
-        ) {
+        val comicExtension = com.novel.book.app.engine.extensions.NovelBookExtensionPolicy.isComicType(ext.metadata.type)
+        if (!ext.scripts.open.isNullOrBlank() && !comicExtension) {
             val opened = NovelBookJsEngine.open(ext, safeUrl)
             val cleanedContent = Cleaner.cleanExtractedText(
                 if (opened.content.contains('<')) Cleaner.cleanChapterContent(opened.content) else Cleaner.cleanChapterText(opened.content),
@@ -746,7 +745,13 @@ object ReadingEngine {
         return buildJsonObject {
             put("title", chapTitle)
             put("content", chapJson.optStr("content"))
-            listOf("is_comic", "images", "comic_pages").forEach { key ->
+            put(
+                "is_comic",
+                comicExtension || (chapJson["is_comic"] as? JsonPrimitive)?.booleanOrNull == true ||
+                    (chapJson["comic_pages"] as? JsonArray).orEmpty().isNotEmpty() ||
+                    (chapJson["images"] as? JsonArray).orEmpty().isNotEmpty(),
+            )
+            listOf("images", "comic_pages").forEach { key ->
                 chapJson[key]?.let { put(key, it) }
             }
             put("story_title", storyTitle)
