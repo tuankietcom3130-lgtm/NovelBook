@@ -104,12 +104,26 @@ jobs:
             candidate=ota-test/NovelBook-OTA-1.apk
             if [ "$version" -eq 2 ]; then candidate="$apk"; fi
             "$tools/aapt" dump badging "$candidate" |
-              grep -F "package: name='com.novel.book.app.ota' versionCode='$version'"
+              grep -F "package: name='com.novel.book.app.ota.ui' versionCode='$version'"
           done
           python3 scripts/write-update-metadata.py "$apk" 2
-          cat > ota-test/feed/latest.json <<'JSON'
-          {"tag_name":"v0.0-ota-2","draft":false,"prerelease":false,"body":"Bản thử OTA số 2","assets":[{"name":"update.json"},{"name":"NovelBook-v0.0-ota-2.apk"}]}
-          JSON
+          python3 - "$apk" <<'PY'
+          import json
+          import sys
+          from datetime import datetime, timezone
+          from pathlib import Path
+
+          apk = Path(sys.argv[1])
+          feed = {
+              "tag_name": apk.parent.name,
+              "draft": False,
+              "prerelease": False,
+              "published_at": datetime.now(timezone.utc).isoformat(),
+              "body": "## Tính năng mới\n- Hộp thoại khi có phiên bản mới.\n- Tùy chọn kiểm tra tự động.\n\n## Cải tiến\n- Hiển thị tiến độ và hỗ trợ xóa gói đã tải.",
+              "assets": [{"name": "update.json"}, {"name": apk.name, "size": apk.stat().st_size}],
+          }
+          Path("ota-test/feed/latest.json").write_text(json.dumps(feed), encoding="utf-8")
+          PY
 
       - name: Upload OTA device test kit
         if: ${{ github.ref == 'refs/heads/feature/in-app-updates' }}

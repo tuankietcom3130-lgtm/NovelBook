@@ -401,7 +401,7 @@ internal fun SettingsScreen(
                 onBack = if (route != null) navigateBack else null,
                 navigationEnabled = canNavigate,
                 expandable = route == null || route == SettingsRoute.APPEARANCE ||
-                    route == SettingsRoute.VOICE_API || route == SettingsRoute.STATS,
+                    route == SettingsRoute.VOICE_API || route == SettingsRoute.STATS || route == SettingsRoute.UPDATE,
                 actions = {
                     if (route == null) {
                         ReaderGlassHeaderButton(
@@ -613,6 +613,7 @@ private fun SettingsRootPage(
     onEditProfile: () -> Unit,
     onNavigate: (String) -> Unit,
 ) {
+    val updateTag = LocalAppUpdateState.current.update?.tag
     LazyColumn(
         state = rememberLazyListState(),
         modifier = Modifier.fillMaxSize(),
@@ -638,7 +639,9 @@ private fun SettingsRootPage(
                         group.items.forEach { category ->
                             ArrowPreference(
                                 title = category.title,
-                                summary = category.subtitle,
+                                summary = if (category.id == SettingsRoute.UPDATE && updateTag != null) {
+                                    "Có phiên bản $updateTag"
+                                } else category.subtitle,
                                 onClick = { onNavigate(category.id) },
                             )
                         }

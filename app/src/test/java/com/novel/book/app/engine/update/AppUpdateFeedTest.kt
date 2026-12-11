@@ -16,6 +16,8 @@ class AppUpdateFeedTest {
 
         val result = feed.check(installedCode = 113) as UpdateCheck.Available
         assertEquals(114L, result.update.versionCode)
+        assertEquals(42_000L, result.update.size)
+        assertEquals("2026-01-15T10:00:00Z", result.update.publishedAt)
         assertEquals(server.url("/v0.19/NovelBook-v0.19.apk").toString(), result.update.url)
         assertEquals("/latest.json", server.takeRequest().path)
         assertEquals("/v0.19/update.json", server.takeRequest().path)
@@ -69,7 +71,7 @@ class AppUpdateFeedTest {
 
     private companion object {
         val checksum = "a".repeat(64)
-        val releaseJson = """{"tag_name":"v0.19","assets":[{"name":"NovelBook-v0.19.apk"},{"name":"update.json"}]}"""
+        val releaseJson = """{"tag_name":"v0.19","published_at":"2026-01-15T10:00:00Z","assets":[{"name":"NovelBook-v0.19.apk","size":42000},{"name":"update.json"}]}"""
         val metadataJson = """{"versionCode":114,"apk":"NovelBook-v0.19.apk","sha256":"$checksum"}"""
     }
 }

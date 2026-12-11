@@ -47,6 +47,8 @@ android {
         targetSdk = 36
         versionCode = otaTestVersionCode ?: 113
         versionName = otaTestVersionCode == null ? "0.18" : "0.0-ota-${otaTestVersionCode}"
+        resValue "string", "update_build_revision",
+            providers.environmentVariable("GITHUB_SHA").getOrElse("").take(12)
         resValue "string", "adblock_extension_download_url",
             providers.gradleProperty("adblockExtensionUrl").getOrElse(
                 "https://huggingface.co/buckets/uri410/NovelBook_Cloud/resolve/extensions/adblock/AdBlockExtension.json"
@@ -90,7 +92,7 @@ android {
 
     buildTypes {
         debug {
-            applicationIdSuffix = otaTestVersionCode == null ? ".debug" : ".ota"
+            applicationIdSuffix = otaTestVersionCode == null ? ".debug" : ".ota.ui"
             if (googleOAuthRedirectScheme == null) {
                 def debugScheme = defaultConfig.applicationId + applicationIdSuffix
                 resValue "string", "google_oauth_redirect_scheme", debugScheme
