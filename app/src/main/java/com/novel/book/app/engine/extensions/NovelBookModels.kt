@@ -203,9 +203,14 @@ data class NovelBookExtension(
     fun effectiveSourceUrl(configOverrides: Map<String, String> = emptyMap()): String {
         val domainOverride = configOverrides["DOMAIN"]?.trim()?.takeIf { it.isNotBlank() }
             ?: configOverrides["CONFIG_URL"]?.trim()?.takeIf { it.isNotBlank() }
-        val raw = (domainOverride ?: metadata.source).trim().trimEnd('/')
+        val raw = (domainOverride ?: umetruyenOrigin() ?: metadata.source).trim().trimEnd('/')
         if (raw.isBlank()) return ""
         return if ("://" in raw) raw else "https://${raw.trimStart('/')}"
+    }
+
+    internal fun umetruyenOrigin(): String? {
+        val host = metadata.source.substringAfter("://").substringBefore('/').removePrefix("www.")
+        return "https://umetruyen.io".takeIf { host == "umetruyenz.org" }
     }
 
     internal fun isTruyenDex(): Boolean = metadata.source.substringAfter("://")

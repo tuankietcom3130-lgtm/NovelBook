@@ -1,9 +1,29 @@
 // MangaDex assigns a server and an optional token to each chapter.
 function execute(chapterId) {
-    const url = "https://api.mangadex.org/at-home/server/" + chapterId;
-    const response = fetch(url, { queries: { forcePort443: "true" } });
-    if (!response.ok) return Response.error("Không lấy được máy chủ ảnh MangaDex (HTTP " + response.status + ").");
-    const result = response.json();
+    const path = "/at-home/server/" + chapterId;
+    const options = { headers: { "Accept": "application/json" }, queries: { forcePort443: "true" } };
+    const direct = fetch("https://api.mangadex.org" + path, options);
+    if (direct.status === 403 || direct.status === 429) {
+        return Response.error("MangaDex trả HTTP " + direct.status + ".");
+    }
+    let result;
+    if (direct.ok) {
+        const text = direct.text();
+        try {
+            result = JSON.parse(text);
+        } catch (_) {
+            if (/cf-chl|captcha|challenge-platform/i.test(text)) {
+                return Response.error("MangaDex yêu cầu xác minh kết nối.");
+            }
+        }
+    }
+    if (!result && (direct.ok || direct.status >= 500)) {
+        // This is the backup API already configured in the published TruyenDex extension.
+        const backup = fetch("https://api-proxy.truyendex.cc/mangadex" + path, options);
+        if (!backup.ok) return Response.error("API dự phòng TruyenDex trả HTTP " + backup.status + ".");
+        result = backup.json();
+    }
+    if (!result) return Response.error("Không lấy được máy chủ ảnh MangaDex (HTTP " + direct.status + ").");
     const chapter = result.chapter;
     const base = typeof result.baseUrl === "string" ? result.baseUrl.replace(/\/+$/, "") : "";
     if (result.result !== "ok" || !chapter || !chapter.hash || !base.startsWith("https://")) {

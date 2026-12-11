@@ -42,7 +42,7 @@ object Covers {
         val policy = image.fragment.orEmpty().split('&')
             .firstOrNull { it.startsWith("referrerpolicy=") }
             ?.substringAfter('=')
-        if (policy == "no-referrer") return null
+        if (policy == "no-referrer" || (policy == null && image.host == "uploads.mangadex.org")) return null
         val book = bookUrl?.toHttpUrlOrNull()?.takeIf { it.username.isEmpty() && it.password.isEmpty() }
         if (policy == "origin" && book != null) {
             return book.newBuilder().encodedPath("/").query(null).fragment(null).build().toString()

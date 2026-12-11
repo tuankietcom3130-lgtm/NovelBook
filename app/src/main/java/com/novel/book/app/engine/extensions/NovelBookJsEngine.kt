@@ -70,6 +70,7 @@ object NovelBookJsEngine {
         val data2Json: JsonElement?,
         val errorMessage: String? = null,
         val rawText: String? = null,
+        val httpStatus: Int? = null,
     )
 
     internal suspend fun executeRaw(
@@ -91,6 +92,23 @@ object NovelBookJsEngine {
         check(depth <= MAX_SCRIPT_DEPTH) { "Script.execute đệ quy quá sâu." }
 
         val comicOrigin = extension.gocComicOrigin(configOverrides)
+        val manifestHost = extension.metadata.source.toHttpUrlOrNull()?.host?.removePrefix("www.")
+        val umeEntry = if (extension.umetruyenOrigin() != null) {
+            val operation = when (scriptName) {
+                "home.js" -> "umeHome"
+                "gen.js" -> "umeBrowse"
+                "search.js" -> "umeSearch"
+                "genre.js" -> "umeGenre"
+                "detail.js" -> "umeDetail"
+                "toc.js" -> "umeToc"
+                "chap.js" -> "umeChapter"
+                else -> null
+            }
+            operation?.let { handler -> umeScript?.let { "$it\nfunction execute(...args) { return $handler(...args); }" } }
+        } else null
+        val cuuEntry = if (manifestHost in setOf("cuutruyen.net", "hetcuutruyen.net") && scriptName == "chap.js") {
+            cuuTruyenScript
+        } else null
         val scriptSettings = if (extension.metadata.source.toHttpUrlOrNull()?.host?.removePrefix("www.") in
             setOf("mangaball.net", "mangaball.com")
         ) configOverrides + ("ENABLE_LANG_FILTER" to "false") else configOverrides
@@ -198,7 +216,7 @@ object NovelBookJsEngine {
                 // Inline static load('...') scripts at their exact call position (matching NovelBook's djf)
                 // so execution order and top-level `let`/`const` bindings match NovelBook verbatim.
                 val preloaded = LinkedHashSet<String>()
-                val combinedEntry = builtInScript ?: resolveStaticLoads(
+                val combinedEntry = builtInScript ?: umeEntry ?: cuuEntry ?: resolveStaticLoads(
                     extension = extension,
                     scriptName = scriptName,
                     loaded = preloaded,
@@ -261,7 +279,7 @@ object NovelBookJsEngine {
                 resultJsonStr.isNullOrBlank() || resultJsonStr == "null" -> "Nguồn trả $status trước khi script kết thúc."
                 else -> "$detail ($status)"
             }
-            result.copy(errorMessage = "${extension.metadata.name} · $scriptName: $message")
+            result.copy(errorMessage = "${extension.metadata.name} · $scriptName: $message", httpStatus = lastHttpFailure)
         }
     }
 
@@ -727,6 +745,8 @@ object NovelBookJsEngine {
         )
     }
 
+    private val umeScript by lazy { loadRuntimeAsset("novelbook_umetruyen.js") }
+    private val cuuTruyenScript by lazy { loadRuntimeAsset("novelbook_cuutruyen.js") }
     private val truyenDexScript by lazy { loadRuntimeAsset("novelbook_truyendex.js") }
     private val dexChapterUuid = Regex("(?i)[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}")
 
@@ -936,7 +956,14 @@ object NovelBookJsEngine {
         page: String = "",
         httpExecutor: ((NovelBookHttpSpec) -> NovelBookHttpResult)? = null,
     ): NovelBookPagedResult {
-        val raw = executeRaw(extension, scriptName, listOf(input, page), httpExecutor = httpExecutor)
+        val first = executeRaw(extension, scriptName, listOf(input, page), httpExecutor = httpExecutor)
+        val raw = if (
+            extension.metadata.source.toHttpUrlOrNull()?.host == "baotangtruyen32.top" &&
+            scriptName == "gen.js" && first.httpStatus == 502
+        ) {
+            delay(1200L)
+            executeRaw(extension, scriptName, listOf(input, page), httpExecutor = httpExecutor)
+        } else first
         check(raw.success) { raw.errorMessage ?: "Không tải được danh sách truyện." }
         return parseBookListResult(extension, raw)
     }

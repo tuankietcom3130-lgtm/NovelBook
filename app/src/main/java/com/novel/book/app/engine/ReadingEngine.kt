@@ -593,7 +593,7 @@ object ReadingEngine {
                 mine.completeExceptionally(wrapped)
                 throw wrapped
             } catch (e: Exception) {
-                val wrapped = ApiError(500, "Loi khi tai chuong: ${e.message}")
+                val wrapped = ApiError(500, "Lỗi khi tải chương: ${e.message}")
                 mine.completeExceptionally(wrapped)
                 throw wrapped
             } finally {

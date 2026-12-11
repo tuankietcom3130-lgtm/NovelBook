@@ -810,6 +810,41 @@ class NovelBookJsEngineTest {
             "https://uploads.mangadex.org/covers/book/image.png",
             com.novel.book.app.engine.Covers.mangaDexOriginalCover("https://uploads.mangadex.org/covers/book/image.png.256.jpg"),
         )
+        assertEquals(
+            null,
+            com.novel.book.app.engine.Covers.coverReferer(
+                "https://uploads.mangadex.org/covers/book/image.png.256.jpg",
+                "https://truyendex.cc/nettrom/$id",
+            ),
+        )
+    }
+
+    @Test
+    fun truyenDexUsesItsBackupWhenSuccessfulHttpResponseContainsAnHtmlPage() = runBlocking {
+        val id = "12345678-1234-1234-1234-123456789abc"
+        val extension = installFixture(
+            """{"metadata":{"name":"TruyenDex","source":"https://truyendex.cc/nettrom","type":"comic"},
+                "script":{"detail":"detail.js","chap":"chap.js"}}""",
+            mapOf("src/detail.js" to "function execute() {}", "src/chap.js" to "function execute() {}"),
+        )
+        val urls = mutableListOf<String>()
+        val chapter = NovelBookJsEngine.chapInternal(extension, "https://truyendex.cc/nettrom/$id") { spec ->
+            urls.add(spec.url)
+            val (type, body) = if (urls.size == 1) {
+                "text/html" to "<html><title>Gateway</title></html>"
+            } else {
+                "application/json" to """{"result":"ok","baseUrl":"https://edge.example","chapter":{"hash":"hash","data":["01.jpg"]}}"""
+            }
+            NovelBookHttpResult(200, "OK", true, spec.url, mapOf("content-type" to type), body.toByteArray(), type)
+        }
+        assertEquals(
+            listOf(
+                "https://api.mangadex.org/at-home/server/$id",
+                "https://api-proxy.truyendex.cc/mangadex/at-home/server/$id",
+            ),
+            urls,
+        )
+        assertEquals("https://edge.example/data/hash/01.jpg", chapter.images.single().url)
     }
 
     @Test

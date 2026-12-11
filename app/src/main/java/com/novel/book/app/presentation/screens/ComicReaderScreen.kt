@@ -67,6 +67,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -149,6 +150,7 @@ fun ComicReaderScreen(
 ) {
     val story = ui.activeStory ?: return
     val context = LocalContext.current
+    val uriHandler = LocalUriHandler.current
     val activity = remember(context) { context.findActivity() }
     val cs = MiuixTheme.colorScheme
     val isDark = cs.surface.luminance() < 0.45f
@@ -353,11 +355,20 @@ fun ComicReaderScreen(
                         )
                     }
                     ui.chapterLoadError != null && images.isEmpty() -> {
+                        val sourceUrl = referer?.takeIf {
+                            ui.chapterLoadError.contains("Chương dùng trình đọc ảnh của Cứu Truyện.")
+                        }?.let { url ->
+                            URI(url).takeIf { uri ->
+                                uri.host.lowercase().removePrefix("www.") in setOf("cuutruyen.net", "hetcuutruyen.net") &&
+                                    uri.path.orEmpty().contains("/chapters/")
+                            }?.toASCIIString()
+                        }
                         ComicErrorState(
                             errorMessage = ui.chapterLoadError,
                             onRetry = { vm.reloadCurrentComicChapter() },
                             onOpenChapters = { vm.openSheet("chapters") },
                             onBack = { vm.closePlayer() },
+                            onOpenSource = sourceUrl?.let { url -> { uriHandler.openUri(url) } },
                         )
                     }
                     images.isEmpty() -> {
@@ -1275,6 +1286,7 @@ private fun ComicErrorState(
     onRetry: () -> Unit,
     onOpenChapters: () -> Unit,
     onBack: () -> Unit,
+    onOpenSource: (() -> Unit)? = null,
 ) {
     val cs = MiuixTheme.colorScheme
     Box(
@@ -1325,9 +1337,9 @@ private fun ComicErrorState(
                     )
                 }
                 TextButton(
-                    text = "Thử lại",
+                    text = if (onOpenSource == null) "Thử lại" else "Mở trang nguồn",
                     colors = ButtonDefaults.textButtonColorsPrimary(),
-                    onClick = onRetry,
+                    onClick = onOpenSource ?: onRetry,
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
