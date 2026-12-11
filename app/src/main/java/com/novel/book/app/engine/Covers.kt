@@ -28,6 +28,15 @@ object Covers {
             .build().toString()
     }
 
+    fun mangaDexOriginalCover(imageUrl: String): String? {
+        val image = imageUrl.toHttpUrlOrNull()?.takeIf {
+            it.host == "uploads.mangadex.org" && it.encodedPath.startsWith("/covers/")
+        } ?: return null
+        val path = image.encodedPath.removeSuffix(".256.jpg").removeSuffix(".512.jpg")
+        if (path == image.encodedPath) return null
+        return image.newBuilder().encodedPath(path).build().toString()
+    }
+
     fun coverReferer(imageUrl: String, bookUrl: String?): String? {
         val image = imageUrl.toHttpUrlOrNull() ?: return null
         val policy = image.fragment.orEmpty().split('&')

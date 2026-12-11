@@ -835,6 +835,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         browserChapter: String? = null,
         allowTocRefresh: Boolean = true,
         preserveTocWhenBaseProvided: Boolean = false,
+        refreshChapter: Boolean = false,
     ) {
         chapterLoadJob?.cancel()
         retryChapterLoad = null
@@ -916,11 +917,14 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 ensureReady()
                 if (epubRef == null && url.startsWith("epub://")) throw ApiError(400, "Đường dẫn chương EPUB không hợp lệ")
-                val warmAtLoad = warmedChapters[url]
+                val warmAtLoad = if (refreshChapter) null else warmedChapters[url]
                 val responseJson = browserChapter ?: warmAtLoad?.responseJson ?: if (epubRef != null) {
                     ReadingEngine.epubChapter(epubRef.first, epubRef.second)
                 } else {
-                    ReadingEngine.chapter(url, extensionId = baseStory?.extensionId ?: _ui.value.activeStory?.extensionId)
+                    ReadingEngine.chapter(
+                        url, extensionId = baseStory?.extensionId ?: _ui.value.activeStory?.extensionId,
+                        refresh = refreshChapter,
+                    )
                 }
                 val res = JSONObject(responseJson)
                 if (!isActive) return@launch
@@ -2942,6 +2946,8 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             baseStory = story,
             resumeSentence = s.comicPageIndex,
             chapterNumberHint = s.chapterNumber,
+            preserveTocWhenBaseProvided = true,
+            refreshChapter = true,
         )
     }
 

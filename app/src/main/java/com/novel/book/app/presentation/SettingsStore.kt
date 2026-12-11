@@ -24,6 +24,8 @@ import com.novel.book.app.model.TaskbarStyle
 import com.novel.book.app.model.UiStyle
 import com.novel.book.app.model.UiTheme
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
 import org.json.JSONObject
 
 private val Context.dataStore by preferencesDataStore(name = "nr_md3_v1")
@@ -99,8 +101,15 @@ internal fun resolveColorMode(storedName: String?, legacyMonet: Boolean): ColorM
     else -> if (legacyMonet) ColorMode.CUSTOM_SEED else ColorMode.SYSTEM_WALLPAPER
 }
 
+internal data class HomeRecommendationSources(
+    val audioId: String? = null,
+    val comicId: String? = null,
+)
+
 class SettingsStore(private val context: Context) {
     private object Keys {
+        val homeAudioSource = stringPreferencesKey("homeAudioRecommendationSource")
+        val homeComicSource = stringPreferencesKey("homeComicRecommendationSource")
         val theme = stringPreferencesKey("uiTheme")
         val monet = booleanPreferencesKey("monetTheme") // legacy
         val colorMode = stringPreferencesKey("colorMode")
@@ -161,6 +170,17 @@ class SettingsStore(private val context: Context) {
         val comicBrightness = floatPreferencesKey("comicBrightness")
         val comicOrientation = stringPreferencesKey("comicOrientation")
         val comicImageSpacingDp = intPreferencesKey("comicImageSpacingDp")
+    }
+
+    internal val homeRecommendationSources get() = context.dataStore.data.map {
+        HomeRecommendationSources(it[Keys.homeAudioSource], it[Keys.homeComicSource])
+    }.distinctUntilChanged()
+
+    internal suspend fun saveHomeRecommendationSource(comic: Boolean, sourceId: String?) {
+        val key = if (comic) Keys.homeComicSource else Keys.homeAudioSource
+        context.dataStore.edit { preferences ->
+            if (sourceId == null) preferences.remove(key) else preferences[key] = sourceId
+        }
     }
 
     suspend fun load(): PersistedSettings {

@@ -1,5 +1,6 @@
 package com.novel.book.app.presentation.screens
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -20,6 +21,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -27,9 +30,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.font.FontWeight
@@ -48,6 +53,8 @@ import com.novel.book.app.engine.extensions.NovelBookExtensionStore
 import com.novel.book.app.engine.extensions.NovelBookJsEngine
 import com.novel.book.app.presentation.ReaderGlassHeaderButton
 import com.novel.book.app.presentation.ReaderBottomSheet
+import com.novel.book.app.presentation.ReaderDropdownPreference
+import com.novel.book.app.presentation.SettingsStore
 import com.novel.book.app.presentation.LocalBottomBarInset
 import com.novel.book.app.presentation.PlayerViewModel
 import com.novel.book.app.presentation.ReaderPageBackdrop
@@ -65,6 +72,7 @@ import com.novel.book.app.presentation.openStoryDetail
 import com.novel.book.app.presentation.openStoryDetailFromExplore
 import com.novel.book.app.presentation.theme.rememberCoverSeedColor
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.cancellation.CancellationException
@@ -124,10 +132,20 @@ fun HomeScreen(vm: PlayerViewModel, ui: UiState) {
     val comicSources = remember(sources) {
         sources.filter { NovelBookExtensionPolicy.isComicType(it.metadata.type) }
     }
+    val context = LocalContext.current
+    val settings = remember(context) { SettingsStore(context.applicationContext) }
+    val scope = rememberCoroutineScope()
+    val sourceChoices = remember(settings) { settings.homeRecommendationSources }
+    val preference by sourceChoices.collectAsState(initial = null)
+    val audioId = preference?.audioId
+    val comicId = preference?.comicId
+    var showRecommendationSettings by rememberSaveable { mutableStateOf(false) }
     var retryAudio by remember { mutableStateOf(0) }
     var retryComics by remember { mutableStateOf(0) }
-    val audio = rememberHomeRecommendations(audioSources, ui.novelbook.configValues, retryAudio)
-    val comics = rememberHomeRecommendations(comicSources, ui.novelbook.configValues, retryComics)
+    val activeAudioSources = if (preference == null) emptyList() else audioSources.filter { audioId == null || it.id == audioId }
+    val activeComicSources = if (preference == null) emptyList() else comicSources.filter { comicId == null || it.id == comicId }
+    val audio = rememberHomeRecommendations(activeAudioSources, ui.novelbook.configValues, retryAudio)
+    val comics = rememberHomeRecommendations(activeComicSources, ui.novelbook.configValues, retryComics)
     val scrollBehavior = MiuixScrollBehavior()
     ReaderPageBackdrop { backdropModifier ->
         Scaffold(
@@ -175,7 +193,9 @@ fun HomeScreen(vm: PlayerViewModel, ui: UiState) {
                 item(key = "audio_recommendations") {
                     HomeRecommendations(
                         title = "Đề xuất truyện audio",
-                        hasSource = audioSources.isNotEmpty(),
+                        hasSource = activeAudioSources.isNotEmpty(),
+                        unavailableSelection = audioId != null && activeAudioSources.isEmpty(),
+                        onSettings = { showRecommendationSettings = true },
                         recommendations = audio,
                         onBrowseSources = vm::openExtensionsSettings,
                         onRetry = { retryAudio++ },
@@ -185,7 +205,9 @@ fun HomeScreen(vm: PlayerViewModel, ui: UiState) {
                 item(key = "comic_recommendations") {
                     HomeRecommendations(
                         title = "Đề xuất truyện tranh",
-                        hasSource = comicSources.isNotEmpty(),
+                        hasSource = activeComicSources.isNotEmpty(),
+                        unavailableSelection = comicId != null && activeComicSources.isEmpty(),
+                        onSettings = { showRecommendationSettings = true },
                         recommendations = comics,
                         onBrowseSources = vm::openExtensionsSettings,
                         onRetry = { retryComics++ },
@@ -226,6 +248,44 @@ fun HomeScreen(vm: PlayerViewModel, ui: UiState) {
             }
         }
     }
+    ReaderBottomSheet(
+        show = showRecommendationSettings,
+        title = "Tùy chỉnh đề xuất",
+        onDismissRequest = { showRecommendationSettings = false },
+        insideMargin = DpSize(16.dp, 8.dp),
+    ) {
+        Card(Modifier.fillMaxWidth(), insideMargin = PaddingValues(0.dp)) {
+            RecommendationSourcePreference("Truyện audio", audioSources, audioId, preference != null) { id ->
+                scope.launch { settings.saveHomeRecommendationSource(comic = false, sourceId = id) }
+            }
+            RecommendationSourcePreference("Truyện tranh", comicSources, comicId, preference != null) { id ->
+                scope.launch { settings.saveHomeRecommendationSource(comic = true, sourceId = id) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RecommendationSourcePreference(
+    title: String,
+    sources: List<NovelBookExtension>,
+    storedId: String?,
+    loaded: Boolean,
+    onSelect: (String?) -> Unit,
+) {
+    val availableIndex = sources.indexOfFirst { it.id == storedId }
+    val missing = storedId != null && availableIndex < 0
+    val options = listOf("Tự động") + sources.map { it.metadata.name } +
+        if (missing) listOf("Nguồn đã chọn không khả dụng") else emptyList()
+    ReaderDropdownPreference(
+        title = title,
+        items = options,
+        selectedIndex = if (missing) options.lastIndex else availableIndex + 1,
+        enabled = loaded,
+        onSelectedIndexChange = { index ->
+            if (index == 0) onSelect(null) else sources.getOrNull(index - 1)?.let { onSelect(it.id) }
+        },
+    )
 }
 
 private data class HomeRecommendationShelf(
@@ -276,11 +336,13 @@ private fun HomeRecommendations(
     title: String,
     hasSource: Boolean,
     recommendations: HomeRecommendationsState,
+    unavailableSelection: Boolean,
+    onSettings: () -> Unit,
     onBrowseSources: () -> Unit,
     onRetry: () -> Unit,
     onOpen: (NovelBookBookItem, NovelBookExtension) -> Unit,
 ) {
-    HomeSection(title) {
+    HomeSection(title, onSettings = onSettings) {
         val shelf = recommendations.shelf
         if (shelf != null && hasSource) {
             BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -343,9 +405,21 @@ private fun HomeRecommendations(
         } else {
             Card(Modifier.fillMaxWidth().padding(horizontal = ReaderPageGutter), insideMargin = PaddingValues(0.dp)) {
                 ArrowPreference(
-                    title = if (hasSource) "Tải lại đề xuất" else "Chọn nguồn truyện",
-                    summary = if (hasSource) null else "Bật tiện ích có danh mục khám phá",
-                    onClick = if (hasSource) onRetry else onBrowseSources,
+                    title = when {
+                        unavailableSelection -> "Đổi nguồn đề xuất"
+                        hasSource -> "Tải lại đề xuất"
+                        else -> "Chọn nguồn truyện"
+                    },
+                    summary = when {
+                        unavailableSelection -> "Nguồn đã chọn không khả dụng"
+                        hasSource -> null
+                        else -> "Bật tiện ích có danh mục khám phá"
+                    },
+                    onClick = when {
+                        unavailableSelection -> onSettings
+                        hasSource -> onRetry
+                        else -> onBrowseSources
+                    },
                 )
             }
         }
@@ -353,20 +427,31 @@ private fun HomeRecommendations(
 }
 
 @Composable
-private fun HomeSection(title: String, content: @Composable () -> Unit) {
+private fun HomeSection(title: String, onSettings: (() -> Unit)? = null, content: @Composable () -> Unit) {
     Column {
-        Text(
-            title,
-            modifier = Modifier.fillMaxWidth().padding(
-                start = TopAppBarDefaults.TitlePadding,
-                end = ReaderPageGutter,
-                top = 2.dp,
-                bottom = 10.dp,
-            ),
-            style = MiuixTheme.textStyles.title4,
-            fontWeight = FontWeight.Medium,
-            color = MiuixTheme.colorScheme.onSurface,
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth()
+                .then(if (onSettings != null) Modifier.clickable(
+                    onClickLabel = "Tùy chỉnh $title",
+                    onClick = onSettings,
+                ) else Modifier)
+                .padding(start = TopAppBarDefaults.TitlePadding, end = ReaderPageGutter, top = 2.dp, bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                title,
+                modifier = Modifier.weight(1f),
+                style = MiuixTheme.textStyles.title4,
+                fontWeight = FontWeight.Medium,
+                color = MiuixTheme.colorScheme.onSurface,
+            )
+            if (onSettings != null) Icon(
+                ReaderIcons.ChevronForward,
+                contentDescription = null,
+                modifier = Modifier.size(20.dp),
+                tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
+            )
+        }
         content()
     }
 }

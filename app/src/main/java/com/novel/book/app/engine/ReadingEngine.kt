@@ -506,7 +506,7 @@ object ReadingEngine {
             (html.length < 20_000 && head.contains("check linh căn", ignoreCase = true))
     }
 
-    suspend fun chapter(url: String?, extensionId: String? = null): String {
+    suspend fun chapter(url: String?, extensionId: String? = null, refresh: Boolean = false): String {
         val safeUrl = url?.takeIf { it.isNotBlank() }
             ?: throw ApiError(422, "Thieu tham so url")
         val chKey = StoryIds.chapterKey(safeUrl)
@@ -514,12 +514,12 @@ object ReadingEngine {
         val scopedChKey = if (chKey.isNotBlank()) scopedCacheKey(chKey, extensionId) else ""
         val epoch = cacheEpoch.get()
         // Tra ngay tu cache neu da tai truoc do -> chuyen chuong tuc thi va cap nhat next/prev/bia moi nhat.
-        val memHit = synchronized(chapterCache) {
+        val memHit = if (refresh) null else synchronized(chapterCache) {
             chapterCache[scopedUrlKey]
                 ?: scopedChKey.takeIf { it.isNotBlank() }?.let { chapterCache[it] }
                 ?: if (extensionId.isNullOrBlank()) (chapterCache[safeUrl] ?: chapterCache[chKey]) else null
         }
-        if (memHit != null) {
+        if (memHit != null && memHit.expiresAtNanos?.let { it - System.nanoTime() > 0 } != false) {
             val (enriched, meta, storyInfo) = enrichFromCaches(safeUrl, memHit, extensionId)
             val (storyUrl, indexPair) = storyInfo
             return formatChapterJson(safeUrl, enriched, meta, storyUrl, indexPair.first, indexPair.second)
@@ -541,7 +541,7 @@ object ReadingEngine {
                 synchronized(chapterInFlight) {
                     if (chapterInFlight[inFlightKey] === existing) chapterInFlight.remove(inFlightKey)
                 }
-                return chapter(url, extensionId)
+                return chapter(url, extensionId, refresh)
             }
         } else {
             try {

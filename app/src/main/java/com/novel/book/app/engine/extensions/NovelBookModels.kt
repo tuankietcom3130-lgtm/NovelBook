@@ -208,6 +208,9 @@ data class NovelBookExtension(
         return if ("://" in raw) raw else "https://${raw.trimStart('/')}"
     }
 
+    internal fun isTruyenDex(): Boolean = metadata.source.substringAfter("://")
+        .substringBefore('/').removePrefix("www.") in setOf("truyendex.cc", "truyendex.com")
+
     internal fun gocComicOrigin(configOverrides: Map<String, String>): String? {
         if (metadata.source.substringAfter("://").substringBefore('/').removePrefix("www.") !in
             setOf("goctruyentranhvui6.com", "goctruyentranhvui17.com")

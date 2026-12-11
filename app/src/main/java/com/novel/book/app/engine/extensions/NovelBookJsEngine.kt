@@ -680,6 +680,12 @@ object NovelBookJsEngine {
         val fallbackBase = extension.effectiveSourceUrl(NovelBookExtensionStore.configValues(extension.id))
         val targetUrl = prepareScriptUrl(chapterUrl, fallbackBase)
         val isComicExt = NovelBookExtensionPolicy.isComicType(extension.metadata.type)
+        val truyenDexChapterId = if (extension.isTruyenDex()) {
+            val host = targetUrl.toHttpUrlOrNull()?.host?.removePrefix("www.")
+            if (host in setOf("truyendex.cc", "truyendex.com")) dexChapterUuid.findAll(targetUrl.substringBefore('?')).lastOrNull()?.value
+            else null
+        } else null
+        val compatibleScript = truyenDexChapterId?.let { truyenDexScript }
         val raw = loadMangaBall(extension, targetUrl, "chapter-detail", "chapterPages", httpExecutor) ?: retryWithBackoff(
             maxAttempts = if (isComicExt) 1 else 2,
             baseDelayMs = 300L,
@@ -688,8 +694,9 @@ object NovelBookJsEngine {
             executeRaw(
                 extension = extension,
                 scriptName = script,
-                args = listOf(targetUrl),
+                args = listOf(if (compatibleScript != null) truyenDexChapterId else targetUrl),
                 httpExecutor = httpExecutor,
+                builtInScript = compatibleScript,
                 evalTimeoutMs = 45_000L,
                 totalTimeoutMs = 60_000L,
             )
@@ -719,6 +726,9 @@ object NovelBookJsEngine {
             isComic = isComic,
         )
     }
+
+    private val truyenDexScript by lazy { loadRuntimeAsset("novelbook_truyendex.js") }
+    private val dexChapterUuid = Regex("(?i)[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}")
 
     private val mangaBallScript by lazy { loadRuntimeAsset("novelbook_mangaball.js") }
     private val mangaBallId = Regex("(?i)(?:^|-)([0-9a-f]{24})(?=-|$)")

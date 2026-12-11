@@ -63,6 +63,8 @@ class NovelBookSiteAdapter(
             chapterUrl = resolvedChapUrl,
             images = chapRes.images,
             isComic = isComic,
+            // MangaDex@Home grants are short-lived. Leave time before their 15-minute limit.
+            expiresAtNanos = if (extension.isTruyenDex()) System.nanoTime() + 12L * 60L * 1_000_000_000L else null,
         )
     }
 

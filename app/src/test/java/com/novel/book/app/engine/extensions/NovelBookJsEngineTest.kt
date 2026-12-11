@@ -784,6 +784,35 @@ class NovelBookJsEngineTest {
     }
 
     @Test
+    fun truyenDexUsesTheAssignedImageHostAndKeepsOriginalImageFallbacks() = runBlocking {
+        val id = "12345678-1234-1234-1234-123456789abc"
+        val extension = installFixture(
+            """{"metadata":{"name":"TruyenDex","source":"https://truyendex.cc/nettrom","type":"comic"},
+                "script":{"detail":"detail.js","chap":"chap.js"}}""",
+            mapOf(
+                "src/detail.js" to "function execute() {}",
+                "src/chap.js" to "function execute() { return Response.error('legacy CDN'); }",
+            ),
+        )
+        val pages = NovelBookJsEngine.chapInternal(extension, "https://truyendex.cc/nettrom/$id") { spec ->
+            assertEquals("https://api.mangadex.org/at-home/server/$id", spec.url)
+            assertEquals("true", spec.queries["forcePort443"])
+            val type = "application/json"
+            val body = """{"result":"ok","baseUrl":"https://edge.example/chapter-token/",
+                "chapter":{"hash":"hash","data":["full.jpg"],"dataSaver":["small.jpg"]}}"""
+            NovelBookHttpResult(200, "OK", true, spec.url, mapOf("content-type" to type), body.toByteArray(), type)
+        }
+        val image = pages.images.single()
+        assertEquals("https://edge.example/chapter-token/data-saver/hash/small.jpg", image.url)
+        assertEquals(listOf("https://edge.example/chapter-token/data/hash/full.jpg"), image.fallbackUrls)
+        assertEquals("no-referrer", image.referrerPolicy)
+        assertEquals(
+            "https://uploads.mangadex.org/covers/book/image.png",
+            com.novel.book.app.engine.Covers.mangaDexOriginalCover("https://uploads.mangadex.org/covers/book/image.png.256.jpg"),
+        )
+    }
+
+    @Test
     fun mangaBallKeepsTranslationsFromTheSameChapterNumberAndLoadsEitherVersion() = runBlocking {
         val title = "1234567890abcdef12345678"
         val english = "abcdef1234567890abcdef12"
