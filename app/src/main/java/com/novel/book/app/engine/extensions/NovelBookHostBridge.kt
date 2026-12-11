@@ -1048,8 +1048,11 @@ internal class NovelBookHostBridge(
             (comicOrigin ?: extension.effectiveSourceUrl(configOverrides).toHttpUrlOrNull())
                 ?.resolve(rawUrl)?.toString() ?: rawUrl
         } else rawUrl
+        val normalizedUrl = if (parsedUrl?.host == "lxmanga.my" && parsedUrl.queryParameterValues("page").size > 1) {
+            parsedUrl.newBuilder().setQueryParameter("page", parsedUrl.queryParameterValues("page").last()).build().toString()
+        } else requestUrl
         val spec = NovelBookHttpSpec(
-            url = requestUrl,
+            url = normalizedUrl,
             method = args.optStr("method").ifBlank { "GET" }.uppercase(),
             headers = jsonObjectToMap(args.optObj("headers")),
             queries = jsonObjectToMap(args.optObj("queries")),

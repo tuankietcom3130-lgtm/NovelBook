@@ -17,6 +17,7 @@ data class ChapterData(
     val storyTitle: String = "",
     val images: List<ComicPageImage> = emptyList(),
     val isComic: Boolean = false,
+    val expiresAtNanos: Long? = null,
 )
 
 data class StoryMeta(

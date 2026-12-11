@@ -6,6 +6,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -88,9 +91,12 @@ fun CoverArt(
     // Some sources reuse one URL for different novels (or return cover images
     // personalized by request headers). Include the story identity so a recycled
     // search row cannot display another story's cached artwork.
-    val coverReferer = remember(imageUrl, bookUrl) { imageUrl?.let { Covers.coverReferer(it, bookUrl) } }
-    val coverCacheKey = remember(fallbackKey, imageUrl, coverReferer, sizeHintPx) {
-        imageUrl?.let { url ->
+    val originalCover = remember(imageUrl) { imageUrl?.let(Covers::mangaDexOriginalCover) }
+    var showOriginalCover by remember(imageUrl, bookUrl, fallbackKey) { mutableStateOf(false) }
+    val currentCoverUrl = if (showOriginalCover) originalCover else imageUrl
+    val coverReferer = remember(currentCoverUrl, bookUrl) { currentCoverUrl?.let { Covers.coverReferer(it, bookUrl) } }
+    val coverCacheKey = remember(fallbackKey, currentCoverUrl, coverReferer, sizeHintPx) {
+        currentCoverUrl?.let { url ->
             val identity = "${fallbackKey.ifBlank { url }}|$url|${coverReferer.orEmpty()}|$sizeHintPx"
             fastCoverCacheKey(identity)
         }
@@ -101,8 +107,8 @@ fun CoverArt(
             1f to Color(0x99000000),
         )
     }
-    val imageRequest = remember(context, imageUrl, coverReferer, sizeHintPx, coverCacheKey) {
-        imageUrl?.takeIf { it.isNotBlank() }?.let { url ->
+    val imageRequest = remember(context, currentCoverUrl, coverReferer, sizeHintPx, coverCacheKey) {
+        currentCoverUrl?.takeIf { it.isNotBlank() }?.let { url ->
             ImageRequest.Builder(context)
                 .data(url)
                 .apply {
@@ -161,6 +167,7 @@ fun CoverArt(
                 contentScale = ContentScale.Crop,
                 placeholder = fallbackPainter,
                 error = fallbackPainter,
+                onError = { if (originalCover != null && currentCoverUrl == imageUrl) showOriginalCover = true },
                 fallback = fallbackPainter,
                 modifier = Modifier.matchParentSize(),
             )
