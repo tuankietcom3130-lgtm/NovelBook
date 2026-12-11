@@ -13,6 +13,7 @@ import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaPlayer
 import android.os.Build
+import android.os.SystemClock
 import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -208,6 +209,8 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     private var persistJob: Job? = null
     private var settingsPersistJob: Job? = null
     private var chapterLoadJob: Job? = null
+    private var comicImageRefreshJob: Job? = null
+    private var truyenDexNextAutoRefreshMs = 0L
     private var retryChapterLoad: (() -> Unit)? = null
     private var webSearchJob: Job? = null
     private var autoSearchJob: Job? = null
@@ -838,6 +841,9 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         refreshChapter: Boolean = false,
     ) {
         chapterLoadJob?.cancel()
+        comicImageRefreshJob?.cancel()
+        comicImageRefreshJob = null
+        truyenDexNextAutoRefreshMs = 0L
         retryChapterLoad = null
         val previous = s
         val requestedStory = baseStory ?: previous.activeStory
@@ -895,6 +901,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                 chapterTitle = knownTitle,
                 sentences = emptyList(),
                 comicImages = emptyList(),
+                comicImagesRevision = it.comicImagesRevision + 1,
                 comicPageIndex = 0,
                 activeSentenceIndex = 0,
                 progress = 0f,
@@ -939,13 +946,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                 val chapterUrl = res.optString("chapter_url", url).ifBlank { url }
                 val coverUrl = res.optString("cover_url", "")
                 val author = res.optString("author", "")
-                val comicImages = res.optJSONArray("comic_pages")?.let { pages ->
-                    runCatching { Json.decodeFromString<List<ComicPageImage>>(pages.toString()) }.getOrNull()
-                } ?: res.optJSONArray("images")?.let { arr ->
-                    (0 until arr.length()).mapNotNull { i ->
-                        arr.optString(i).trim().takeIf { it.isNotBlank() }?.let { ComicPageImage(it) }
-                    }
-                }.orEmpty()
+                val comicImages = res.readComicPages()
                 val isComicChapter = res.optBoolean("is_comic", false) || comicImages.isNotEmpty() ||
                     requestedStory?.isComic == true
                 if (isComicChapter && comicImages.isEmpty()) {
@@ -1164,6 +1165,15 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun JSONObject.chapterLink(key: String): String? =
         if (isNull(key)) null else optString(key).takeUnless { it.isBlank() || it == "null" }
+
+    private fun JSONObject.readComicPages(): List<ComicPageImage> =
+        optJSONArray("comic_pages")?.let { pages ->
+            runCatching { Json.decodeFromString<List<ComicPageImage>>(pages.toString()) }.getOrNull()
+        } ?: optJSONArray("images")?.let { images ->
+            (0 until images.length()).mapNotNull { index ->
+                images.optString(index).trim().takeIf(String::isNotBlank)?.let { ComicPageImage(it) }
+            }
+        }.orEmpty()
 
     private fun parseEpubRef(url: String): Pair<String, Int>? {
         if (!url.startsWith("epub://")) return null
@@ -2949,6 +2959,41 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             preserveTocWhenBaseProvided = true,
             refreshChapter = true,
         )
+    }
+
+    internal fun refreshTruyenDexComicImages(chapterUrl: String, revision: Int, manual: Boolean) {
+        val state = s
+        val story = state.activeStory ?: return
+        if (story.chapterUrl != chapterUrl || state.comicImagesRevision != revision || state.comicImages.isEmpty()) return
+        val now = SystemClock.elapsedRealtime()
+        if (comicImageRefreshJob?.isActive == true || (!manual && now < truyenDexNextAutoRefreshMs)) return
+        val extension = NovelBookExtensionStore.findForUrl(chapterUrl, story.extensionId)
+        if (extension?.isTruyenDex() != true || NovelBookJsEngine.truyenDexChapterId(chapterUrl) == null) return
+
+        // Pages can fail together, or fail again immediately with the renewed URLs.
+        truyenDexNextAutoRefreshMs = now + 60_000L
+        val loadToken = playToken
+        comicImageRefreshJob = viewModelScope.launch {
+            val pages = try {
+                withContext(Dispatchers.IO) {
+                    val json = ReadingEngine.chapter(chapterUrl, extensionId = story.extensionId, refresh = true)
+                    JSONObject(json).readComicPages()
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                return@launch
+            }
+            if (pages.isEmpty() || playToken != loadToken) return@launch
+            _ui.update {
+                if (it.activeStory?.chapterUrl == chapterUrl && it.comicImagesRevision == revision) {
+                    it.copy(comicImages = pages, comicImagesRevision = revision + 1)
+                } else it
+            }
+            if (pages.size != state.comicImages.size && s.comicImagesRevision == revision + 1) {
+                setComicPageIndex(s.comicPageIndex)
+            }
+        }
     }
 
     fun setComicReadingMode(mode: com.novel.book.app.model.ComicReadingMode) {

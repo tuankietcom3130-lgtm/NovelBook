@@ -78,6 +78,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
+import com.novel.book.app.engine.extensions.NovelBookJsEngine
 import com.novel.book.app.model.ComicImageScaleMode
 import com.novel.book.app.model.ComicPageImage
 import com.novel.book.app.model.ComicReadingMode
@@ -162,6 +163,11 @@ fun ComicReaderScreen(
     val referer = remember(story.chapterUrl, story.storyUrl) {
         comicChapterReferer(story.chapterUrl, story.storyUrl)
     }
+    val onRefreshImages = remember(vm, story.chapterUrl, ui.comicImagesRevision) {
+        story.chapterUrl?.takeIf { NovelBookJsEngine.truyenDexChapterId(it) != null }?.let { chapterUrl ->
+            { manual: Boolean -> vm.refreshTruyenDexComicImages(chapterUrl, ui.comicImagesRevision, manual) }
+        }
+    }
 
     var hudVisible by remember(story.id, story.chapterUrl) { mutableStateOf(false) }
     var dockHeightPx by remember { mutableIntStateOf(0) }
@@ -172,7 +178,6 @@ fun ComicReaderScreen(
     var showSettings by remember { mutableStateOf(false) }
     var autoScrollActive by remember(story.chapterUrl) { mutableStateOf(false) }
     var autoScrollPaused by remember(story.chapterUrl) { mutableStateOf(false) }
-    var reloadAllNonce by remember(story.chapterUrl) { mutableIntStateOf(0) }
     var clockText by remember { mutableStateOf("") }
 
     // Live clock for the unobtrusive bottom reading status pill.
@@ -387,15 +392,13 @@ fun ComicReaderScreen(
                             story = story,
                             ui = ui,
                             referer = referer,
-                            reloadAllNonce = reloadAllNonce,
+                            imagesRevision = ui.comicImagesRevision,
+                            onRefreshImages = onRefreshImages,
                             dimOverlayAlpha = dimOverlayAlpha,
                             onToggleHud = { hudVisible = !hudVisible },
                             onPrevChapter = { vm.prevChapter() },
                             onNextChapter = { vm.nextChapter() },
-                            onReloadChapter = {
-                                reloadAllNonce++
-                                vm.reloadCurrentComicChapter()
-                            },
+                            onReloadChapter = { vm.reloadCurrentComicChapter() },
                         )
                     }
                     else -> {
@@ -406,7 +409,8 @@ fun ComicReaderScreen(
                             scaleMode = ui.comicScaleMode,
                             doubleTapZoom = ui.comicDoubleTapZoom,
                             referer = referer,
-                            reloadAllNonce = reloadAllNonce,
+                            imagesRevision = ui.comicImagesRevision,
+                            onRefreshImages = onRefreshImages,
                             dimOverlayAlpha = dimOverlayAlpha,
                             onToggleHud = { hudVisible = !hudVisible },
                             onTurnPage = { delta ->
@@ -523,10 +527,7 @@ fun ComicReaderScreen(
                 ComicTopHudBar(
                     story = story,
                     onBack = { vm.closePlayer() },
-                    onReload = {
-                        reloadAllNonce++
-                        vm.reloadCurrentComicChapter()
-                    },
+                    onReload = { vm.reloadCurrentComicChapter() },
                     onOpenDetail = { vm.openStoryDetail(story) },
                 )
             }
@@ -584,7 +585,8 @@ private fun WebtoonViewport(
     story: Story,
     ui: UiState,
     referer: String?,
-    reloadAllNonce: Int,
+    imagesRevision: Int,
+    onRefreshImages: ((manual: Boolean) -> Unit)?,
     dimOverlayAlpha: Float,
     onToggleHud: () -> Unit,
     onPrevChapter: () -> Unit,
@@ -653,7 +655,7 @@ private fun WebtoonViewport(
         ) {
             itemsIndexed(
                 items = images,
-                key = { index, image -> "$index:${image.url}" },
+                key = { index, _ -> "${story.chapterUrl}:$index" },
             ) { index, image ->
                 ComicImagePage(
                     image = image,
@@ -662,7 +664,8 @@ private fun WebtoonViewport(
                     referer = referer,
                     scaleMode = ui.comicScaleMode,
                     isWebtoon = true,
-                    reloadAllNonce = reloadAllNonce,
+                    imagesRevision = imagesRevision,
+                    onRefreshImages = onRefreshImages,
                     dimOverlayAlpha = dimOverlayAlpha,
                 )
             }
@@ -691,7 +694,8 @@ private fun PagedComicViewport(
     scaleMode: ComicImageScaleMode,
     doubleTapZoom: Boolean,
     referer: String?,
-    reloadAllNonce: Int,
+    imagesRevision: Int,
+    onRefreshImages: ((manual: Boolean) -> Unit)?,
     dimOverlayAlpha: Float,
     onToggleHud: () -> Unit,
     onTurnPage: (Int) -> Unit,
@@ -781,7 +785,8 @@ private fun PagedComicViewport(
                 referer = referer,
                 scaleMode = scaleMode,
                 isWebtoon = false,
-                reloadAllNonce = reloadAllNonce,
+                imagesRevision = imagesRevision,
+                onRefreshImages = onRefreshImages,
                 dimOverlayAlpha = dimOverlayAlpha,
             )
         }
@@ -796,18 +801,19 @@ private fun ComicImagePage(
     referer: String?,
     scaleMode: ComicImageScaleMode,
     isWebtoon: Boolean,
-    reloadAllNonce: Int,
+    imagesRevision: Int,
+    onRefreshImages: ((manual: Boolean) -> Unit)?,
     dimOverlayAlpha: Float,
 ) {
     val context = LocalContext.current
     val cs = MiuixTheme.colorScheme
-    var retryNonce by remember(image, referer, reloadAllNonce) { mutableIntStateOf(0) }
-    var candidateIndex by remember(image, referer, reloadAllNonce, retryNonce) { mutableIntStateOf(0) }
+    var retryNonce by remember(image, referer, imagesRevision) { mutableIntStateOf(0) }
+    var candidateIndex by remember(image, referer, imagesRevision, retryNonce) { mutableIntStateOf(0) }
     val requestedIndex = candidateIndex
     val imageUrl = if (requestedIndex == 0) image.url else image.fallbackUrls[requestedIndex - 1]
     val imageReferer = remember(referer, image.referrerPolicy) { comicImageReferer(referer, image.referrerPolicy) }
 
-    val request = remember(imageUrl, imageReferer, reloadAllNonce, retryNonce) {
+    val request = remember(imageUrl, imageReferer, imagesRevision, retryNonce) {
         ImageRequest.Builder(context)
             .data(imageUrl)
             .apply {
@@ -815,7 +821,7 @@ private fun ComicImagePage(
                 if (imageReferer != null && !imageUrl.startsWith("data:", ignoreCase = true)) {
                     addHeader("Referer", imageReferer)
                 }
-                setParameter("retry_nonce", "${reloadAllNonce}_$retryNonce", memoryCacheKey = null)
+                setParameter("retry_nonce", "${imagesRevision}_$retryNonce", memoryCacheKey = null)
             }
             .crossfade(180)
             .build()
@@ -863,8 +869,12 @@ private fun ComicImagePage(
                 }
             },
             onError = {
-                if (candidateIndex == requestedIndex && requestedIndex < image.fallbackUrls.size) {
-                    candidateIndex++
+                if (candidateIndex == requestedIndex) {
+                    if (requestedIndex < image.fallbackUrls.size) {
+                        candidateIndex++
+                    } else {
+                        onRefreshImages?.invoke(false)
+                    }
                 }
             },
             error = {
@@ -897,7 +907,9 @@ private fun ComicImagePage(
                             )
                             TextButton(
                                 text = "Thử lại",
-                                onClick = { retryNonce++ },
+                                onClick = {
+                                    if (onRefreshImages == null) retryNonce++ else onRefreshImages(true)
+                                },
                             )
                         }
                     }

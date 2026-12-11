@@ -236,6 +236,7 @@ data class UiState(
     val pendingSettingsRoute: String? = null,
     val standaloneSettingsRoute: String? = null,
     val comicImages: List<ComicPageImage> = emptyList(),
+    val comicImagesRevision: Int = 0,
     val comicPageIndex: Int = 0,
     val comicReadingMode: com.novel.book.app.model.ComicReadingMode = com.novel.book.app.model.ComicReadingMode.WEBTOON,
     val comicScaleMode: com.novel.book.app.model.ComicImageScaleMode = com.novel.book.app.model.ComicImageScaleMode.FIT_WIDTH,

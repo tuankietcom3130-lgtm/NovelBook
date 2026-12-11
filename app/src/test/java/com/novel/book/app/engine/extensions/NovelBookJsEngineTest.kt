@@ -820,6 +820,29 @@ class NovelBookJsEngineTest {
     }
 
     @Test
+    fun truyenDexChapterReloadUsesTheNewAtHomeServerAndToken() = runBlocking {
+        val id = "12345678-1234-1234-1234-123456789abc"
+        val extension = installFixture(
+            """{"metadata":{"name":"TruyenDex","source":"https://truyendex.cc/nettrom","type":"comic"},
+                "script":{"detail":"detail.js","chap":"chap.js"}}""",
+            mapOf("src/detail.js" to "function execute() {}", "src/chap.js" to "function execute() {}"),
+        )
+        var requestCount = 0
+        suspend fun loadPage() = NovelBookJsEngine.chapInternal(extension, "https://truyendex.cc/nettrom/$id") { spec ->
+            assertEquals("https://api.mangadex.org/at-home/server/$id", spec.url)
+            requestCount++
+            val type = "application/json"
+            val body = """{"result":"ok","baseUrl":"https://edge$requestCount.example/token-$requestCount",
+                "chapter":{"hash":"chapter-hash","data":["page.jpg"]}}"""
+            NovelBookHttpResult(200, "OK", true, spec.url, mapOf("content-type" to type), body.toByteArray(), type)
+        }.images.single().url
+
+        assertEquals("https://edge1.example/token-1/data/chapter-hash/page.jpg", loadPage())
+        assertEquals("https://edge2.example/token-2/data/chapter-hash/page.jpg", loadPage())
+        assertEquals(2, requestCount)
+    }
+
+    @Test
     fun truyenDexUsesItsBackupWhenSuccessfulHttpResponseContainsAnHtmlPage() = runBlocking {
         val id = "12345678-1234-1234-1234-123456789abc"
         val extension = installFixture(
