@@ -2,7 +2,6 @@ package com.novel.book.app.engine.extensions
 
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okhttp3.mockwebserver.MockResponse
@@ -59,10 +58,11 @@ class NovelBookWebSocketSessionTest {
 
     @Test fun serverCloseYieldsCloseFrameAndClosedState() {
         server.enqueue(MockResponse().withWebSocketUpgrade(object : WebSocketListener() {
-            override fun onOpen(webSocket: WebSocket, response: Response) { webSocket.close(1000, "bye") }
+            override fun onMessage(webSocket: WebSocket, text: String) { webSocket.close(1000, "bye") }
         }))
         val ws = NovelBookWebSocketSession(client, request())
         ws.connect()
+        assertTrue(ws.sendText("close"))
         val f = ws.receive(5_000)
         assertEquals("close", f.type)
         assertEquals(NovelBookWebSocketSession.CLOSED, ws.readyState)
