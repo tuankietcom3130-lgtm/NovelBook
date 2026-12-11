@@ -32,7 +32,7 @@
         android:theme="@style/Theme.NovelBook">
 
         <provider
-            android:name="androidx.core.content.FileProvider"
+            android:name="com.novel.book.app.engine.update.UpdateFileProvider"
             android:authorities="${applicationId}.updates"
             android:exported="false"
             android:grantUriPermissions="true">
