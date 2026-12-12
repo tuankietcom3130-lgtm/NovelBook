@@ -2,11 +2,11 @@ name: Debug OTA
 
 on:
   push:
-    branches: [release/debug-ota]
+    branches: [test/debug21-cold-start]
   workflow_dispatch:
 
 concurrency:
-  group: novelbook-debug-ota
+  group: novelbook-debug21-cold-start
   cancel-in-progress: false
 
 permissions:
@@ -19,11 +19,9 @@ env:
 
 jobs:
   debug-ota:
-    if: ${{ github.ref == 'refs/heads/release/debug-ota' }}
+    if: ${{ github.ref == 'refs/heads/test/debug21-cold-start' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -101,18 +99,3 @@ jobs:
           name: NovelBook-debug-OTA-update
           path: debug-ota/update/*.apk
           if-no-files-found: error
-
-      - name: Publish the debug prerelease
-        uses: softprops/action-gh-release@v2
-        with:
-          name: NovelBook Debug · Build ${{ github.run_number }}
-          tag_name: ${{ steps.build.outputs.tag }}
-          target_commitish: ${{ github.sha }}
-          prerelease: true
-          make_latest: false
-          body: |
-            Bản debug có cập nhật trong ứng dụng. Mở Cài đặt → Cập nhật ứng dụng để kiểm tra.
-          fail_on_unmatched_files: true
-          files: |
-            debug-ota/update/*.apk
-            debug-ota/update/update.json

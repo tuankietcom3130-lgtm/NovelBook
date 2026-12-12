@@ -1,10 +1,7 @@
 package com.novel.book.app
 import androidx.core.view.WindowCompat
-import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.remember
 import androidx.compose.foundation.background
 
 import android.content.Intent
@@ -35,16 +32,10 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
-import com.novel.book.app.model.ColorMode
-import com.novel.book.app.model.CoverRadiusStyle
 import com.novel.book.app.model.FrameRateMode
-import com.novel.book.app.presentation.MiuixAppearance
-import com.novel.book.app.model.Story
-import com.novel.book.app.model.UiStyle
-import com.novel.book.app.model.UiTheme
 import com.novel.book.app.presentation.ReaderNavigation
 import com.novel.book.app.presentation.PlayerViewModel
-import com.novel.book.app.presentation.UiState
+import com.novel.book.app.presentation.collectAsStateSafe
 import com.novel.book.app.presentation.motion.HapticConfig
 import com.novel.book.app.presentation.motion.LocalHapticConfig
 import com.novel.book.app.presentation.motion.LocalThemeRevealState
@@ -56,41 +47,6 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-
-@Immutable
-private data class ReaderWindowUi(
-    val uiTheme: UiTheme,
-    val colorMode: ColorMode,
-    val monetSeed: String,
-    val activeStory: Story?,
-    val uiStyle: UiStyle,
-    val amoledDark: Boolean,
-    val coverRadius: CoverRadiusStyle,
-    val smoothAnimations: Boolean,
-    val appBlur: Int,
-    val miuixAppearance: MiuixAppearance,
-    val isPlayerOpen: Boolean,
-    val hasComicImages: Boolean,
-    val hapticEnabled: Boolean,
-    val hapticIntensity: Int,
-)
-
-private fun UiState.toReaderWindowUi(): ReaderWindowUi = ReaderWindowUi(
-    uiTheme = uiTheme,
-    colorMode = colorMode,
-    monetSeed = monetSeed,
-    activeStory = activeStory?.takeIf { it.id != com.novel.book.app.model.placeholderStory.id },
-    uiStyle = uiStyle,
-    amoledDark = amoledDark,
-    coverRadius = coverRadius,
-    smoothAnimations = smoothAnimations,
-    appBlur = appBlur,
-    miuixAppearance = miuixAppearance,
-    isPlayerOpen = isPlayerOpen,
-    hasComicImages = comicImages.isNotEmpty(),
-    hapticEnabled = hapticEnabled,
-    hapticIntensity = hapticIntensity,
-)
 
 class ReaderActivity : ComponentActivity() {
 
@@ -121,46 +77,32 @@ class ReaderActivity : ComponentActivity() {
         mediaNotifier = ReadingMediaNotifier(this)
 
         setContent {
-            // Chi theo doi cac truong theme/window/haptic/backdrop de goc Activity
-            // KHONG bi recompose moi khi chuyen cau, buffering, doi tab hay cap nhat thu vien.
-            val windowUiFlow = remember(vm) {
-                vm.contentUi.map { it.toReaderWindowUi() }.distinctUntilChanged()
+            // Theme chỉ theo dõi field màu/giao diện — không dính positionMs.
+            // seed Monet lấy từ cài đặt (currentSeedColor), KHÔNG bị story.color ghi đè.
+            val ui by vm.contentUi.collectAsStateSafe()
+            val activeStory = ui.activeStory?.takeIf { story ->
+                story.id != com.novel.book.app.model.placeholderStory.id
             }
-            val initialWindowUi = remember(vm) { vm.contentUi.value.toReaderWindowUi() }
-            val windowUi by windowUiFlow.collectAsState(initial = initialWindowUi)
-            val activeStory = windowUi.activeStory
-            val followCover = windowUi.colorMode == ColorMode.COVER_ART && activeStory != null
+            val followCover = ui.colorMode == com.novel.book.app.model.ColorMode.COVER_ART &&
+                activeStory != null
             val themeReveal = rememberThemeRevealState()
-            val hapticConfig = remember(windowUi.hapticEnabled, windowUi.hapticIntensity) {
-                HapticConfig(
-                    enabled = windowUi.hapticEnabled,
-                    intensity = windowUi.hapticIntensity,
-                )
-            }
-            val onSystemBarsDarkChange = remember(window) {
-                { dark: Boolean ->
-                    val controller = WindowCompat.getInsetsController(window, window.decorView)
-                    controller.isAppearanceLightStatusBars = !dark
-                    controller.isAppearanceLightNavigationBars = !dark
-                }
-            }
             CompositionLocalProvider(LocalThemeRevealState provides themeReveal) {
                 ReaderTheme(
-                    uiTheme = windowUi.uiTheme,
-                    colorMode = windowUi.colorMode,
+                    uiTheme = ui.uiTheme,
+                    colorMode = ui.colorMode,
                     seedColor = vm.currentSeedColor(),
                     followActiveCover = followCover,
                     coverImageUrl = if (followCover) activeStory?.coverUrl else null,
-                    uiStyle = windowUi.uiStyle,
-                    amoledDark = windowUi.amoledDark,
-                    coverRadius = windowUi.coverRadius,
-                    smoothAnimations = windowUi.smoothAnimations,
-                    appBlurDp = windowUi.appBlur,
-                    appearance = windowUi.miuixAppearance,
+                    uiStyle = ui.uiStyle,
+                    amoledDark = ui.amoledDark,
+                    coverRadius = ui.coverRadius,
+                    smoothAnimations = ui.smoothAnimations,
+                    appBlurDp = ui.appBlur,
+                    appearance = ui.miuixAppearance,
                 ) {
                     val readerColors = MiuixTheme.colorScheme
                     SideEffect { BrowserReaderPalette.colors = readerColors }
-                    val playerBackdrop = if (windowUi.isPlayerOpen && activeStory != null && !activeStory.isComic && !windowUi.hasComicImages) {
+                    val playerBackdrop = if (ui.isPlayerOpen && activeStory != null && !activeStory.isComic && ui.comicImages.isEmpty()) {
                         rememberPlayerBackdropColors(activeStory)
                     } else null
                     LaunchedEffect(readerColors.surface, playerBackdrop) {
@@ -173,10 +115,17 @@ class ReaderActivity : ComponentActivity() {
                         window.setBackgroundDrawable(backdrop)
                     }
                     CompositionLocalProvider(
-                        LocalHapticConfig provides hapticConfig,
+                        LocalHapticConfig provides HapticConfig(
+                            enabled = ui.hapticEnabled,
+                            intensity = ui.hapticIntensity,
+                        ),
                     ) {
                         Box(Modifier.fillMaxSize().background(readerColors.surface)) {
-                            ReaderNavigation(vm, onSystemBarsDarkChange)
+                            ReaderNavigation(vm) { dark ->
+                                val controller = WindowCompat.getInsetsController(window, window.decorView)
+                                controller.isAppearanceLightStatusBars = !dark
+                                controller.isAppearanceLightNavigationBars = !dark
+                            }
                             ThemeRevealOverlay(themeReveal)
                         }
                     }
