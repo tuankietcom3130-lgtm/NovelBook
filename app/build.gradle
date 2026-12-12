@@ -8,6 +8,7 @@ def miuixVersion = "0.9.5-rc05"
 
 def otaTestVersionCode = providers.gradleProperty("otaTestVersionCode").map { it.toInteger() }.orNull
 
+def releaseTestVersionCode = providers.gradleProperty("releaseTestVersionCode").map { it.toInteger() }.orNull
 def debugOtaVersionCode = providers.gradleProperty("debugOtaVersionCode").map { it.toInteger() }.orNull
 def debugStorePath = providers.environmentVariable("NOVELBOOK_DEBUG_KEYSTORE_PATH").orNull
 if (debugOtaVersionCode != null && (debugOtaVersionCode < 1_000_000 || debugStorePath == null ||
@@ -120,6 +121,9 @@ android {
             }
         }
         release {
+            if (releaseTestVersionCode != null) {
+                versionNameSuffix = "-source-test"
+            }
             if (otaGithubVersionCode != null) {
                 applicationIdSuffix = ".otapreview"
                 manifestPlaceholders = [
@@ -233,6 +237,14 @@ if (debugOtaVersionCode != null) {
     androidComponents {
         onVariants(selector().withBuildType("debug")) { variant ->
             variant.outputs.each { output -> output.versionCode.set(debugOtaVersionCode) }
+        }
+    }
+}
+
+if (releaseTestVersionCode != null) {
+    androidComponents {
+        onVariants(selector().withBuildType("release")) { variant ->
+            variant.outputs.each { output -> output.versionCode.set(releaseTestVersionCode) }
         }
     }
 }

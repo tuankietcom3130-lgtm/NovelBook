@@ -2,6 +2,7 @@ package com.novel.book.app.engine.update
 
 import java.io.IOException
 import okhttp3.OkHttpClient
+import okhttp3.ResponseBody.Companion.toResponseBody
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.Assert.assertEquals
@@ -21,6 +22,29 @@ class AppUpdateFeedTest {
         assertEquals(server.url("/v0.19/NovelBook-v0.19.apk").toString(), result.update.url)
         assertEquals("/latest.json", server.takeRequest().path)
         assertEquals("/v0.19/update.json", server.takeRequest().path)
+    }
+
+    @Test
+    fun selectedStableSourceUsesItsOwnMetadataAssetsAndReleasePage() {
+        for (source in ReleaseUpdateSource.entries) {
+            val requests = mutableListOf<String>()
+            val client = OkHttpClient.Builder().addInterceptor { chain ->
+                val request = chain.request()
+                val url = request.url.toString()
+                requests += url
+                val body = if (url == source.latestReleaseUrl) releaseJson else metadataJson
+                okhttp3.Response.Builder().request(request).protocol(okhttp3.Protocol.HTTP_1_1)
+                    .code(200).message("OK").body(body.toResponseBody()).build()
+            }.build()
+            val feed = AppUpdateFeed(source.latestReleaseUrl, source.assetBaseUrl, client)
+            val result = feed.check(installedCode = 113) as UpdateCheck.Available
+
+            assertEquals(listOf(source.latestReleaseUrl, "${source.assetBaseUrl}/v0.19/update.json"), requests)
+            assertEquals("${source.assetBaseUrl}/v0.19/NovelBook-v0.19.apk", result.update.url)
+            assertEquals("${source.releasePage}/tag/v0.19", result.update.releaseUrl)
+        }
+        assertEquals("last_check", ReleaseUpdateSource.FORK.preferenceKey("last_check"))
+        assertEquals("last_check_upstream", ReleaseUpdateSource.UPSTREAM.preferenceKey("last_check"))
     }
 
     @Test

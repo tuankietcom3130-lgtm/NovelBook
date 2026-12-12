@@ -50,8 +50,16 @@ internal sealed interface UpdateCheck {
     data class Available(val update: AppUpdate) : UpdateCheck
 }
 
-private const val REPOSITORY = "tuankietcom3130-lgtm/NovelBook"
-private const val REPOSITORY_URL = "https://github.com/$REPOSITORY"
+internal enum class ReleaseUpdateSource(val label: String, val repository: String) {
+    FORK("NovelBook của Kiệt", "tuankietcom3130-lgtm/NovelBook"),
+    UPSTREAM("NovelBook của Dũng Béo", "dungbeommm/NovelBook");
+
+    val releasePage: String get() = "https://github.com/$repository/releases"
+    val assetBaseUrl: String get() = "$releasePage/download"
+    val latestReleaseUrl: String get() = "https://api.github.com/repos/$repository/releases/latest"
+
+    fun preferenceKey(key: String): String = if (this == FORK) key else "${key}_upstream"
+}
 private const val GITHUB_PREVIEW_TAG = "v0.0-ota-github-6"
 private const val GITHUB_DEBUG_PACKAGE = "com.novel.book.app.debug"
 private val DEBUG_RELEASE_TAG = Regex("""v0\.0-debug-([0-9]+)""")
@@ -116,7 +124,9 @@ internal class AppUpdateFeed(
                 sha256 = sha256,
                 size = (assets[apk]?.get("size") as? JsonPrimitive)?.longOrNull?.takeIf { it > 0 },
                 publishedAt = release.text("published_at"),
-                releaseUrl = if (assetBaseUrl.startsWith("$REPOSITORY_URL/")) "$REPOSITORY_URL/releases/tag/$tag" else null,
+                releaseUrl = assetBaseUrl.takeIf {
+                    it.startsWith("https://github.com/") && it.endsWith("/releases/download")
+                }?.removeSuffix("/download")?.let { "$it/tag/$tag" },
             ),
         )
     }
@@ -151,10 +161,13 @@ internal class AppUpdates(private val context: Context) {
     val revision: String = context.getString(com.novel.book.app.R.string.update_build_revision)
     val githubDebug = context.packageName == GITHUB_DEBUG_PACKAGE &&
         context.resources.getBoolean(com.novel.book.app.R.bool.debug_ota_enabled)
-    val releasePage: String? = when (context.packageName) {
-        GITHUB_DEBUG_PACKAGE -> if (githubDebug) "$REPOSITORY_URL/releases" else null
-        "com.novel.book.app" -> "$REPOSITORY_URL/releases"
-        GITHUB_PREVIEW_PACKAGE -> "$REPOSITORY_URL/releases/tag/$GITHUB_PREVIEW_TAG"
+    val supportsReleaseSourceSelection = context.packageName == "com.novel.book.app"
+    private val fork = ReleaseUpdateSource.FORK
+
+    fun releasePage(source: ReleaseUpdateSource): String? = when (context.packageName) {
+        GITHUB_DEBUG_PACKAGE -> if (githubDebug) fork.releasePage else null
+        "com.novel.book.app" -> source.releasePage
+        GITHUB_PREVIEW_PACKAGE -> "${fork.releasePage}/tag/$GITHUB_PREVIEW_TAG"
         else -> null
     }
     val githubPreview = context.packageName == GITHUB_PREVIEW_PACKAGE
@@ -167,28 +180,26 @@ internal class AppUpdates(private val context: Context) {
         .build()
     private val feed = when (context.packageName) {
         GITHUB_DEBUG_PACKAGE -> if (githubDebug) AppUpdateFeed(
-            "https://api.github.com/repos/$REPOSITORY/releases?per_page=30",
-            "$REPOSITORY_URL/releases/download",
+            "https://api.github.com/repos/${fork.repository}/releases?per_page=30",
+            fork.assetBaseUrl,
             client,
             debugChannel = true,
         ) else null
         "com.novel.book.app.ota.ui" -> AppUpdateFeed("$TEST_ORIGIN/latest.json", TEST_ORIGIN, client)
         GITHUB_PREVIEW_PACKAGE -> AppUpdateFeed(
-            "https://api.github.com/repos/$REPOSITORY/releases/tags/$GITHUB_PREVIEW_TAG",
-            "$REPOSITORY_URL/releases/download",
+            "https://api.github.com/repos/${fork.repository}/releases/tags/$GITHUB_PREVIEW_TAG",
+            fork.assetBaseUrl,
             client,
             prereleaseTag = GITHUB_PREVIEW_TAG,
-        )
-        "com.novel.book.app" -> AppUpdateFeed(
-            "https://api.github.com/repos/$REPOSITORY/releases/latest",
-            "https://github.com/$REPOSITORY/releases/download",
-            client,
         )
         else -> null
     }
 
-    suspend fun check(): UpdateCheck = withContext(Dispatchers.IO) {
-        feed?.check(versionCode) ?: UpdateCheck.UnsupportedBuild
+    suspend fun check(source: ReleaseUpdateSource): UpdateCheck = withContext(Dispatchers.IO) {
+        val selectedFeed = if (supportsReleaseSourceSelection) {
+            AppUpdateFeed(source.latestReleaseUrl, source.assetBaseUrl, client)
+        } else feed
+        selectedFeed?.check(versionCode) ?: UpdateCheck.UnsupportedBuild
     }
 
     suspend fun removeInstalledApks() = withContext(Dispatchers.IO) {
@@ -214,7 +225,10 @@ internal class AppUpdates(private val context: Context) {
 
     private fun apkFor(update: AppUpdate) = File(directory, "${update.versionCode}-${update.sha256}.apk")
 
-    fun pendingDownload(): AppUpdate? = background.pending()?.update?.takeIf { it.versionCode > versionCode }
+    fun pendingDownload(source: ReleaseUpdateSource): AppUpdate? = background.pending()?.update?.takeIf {
+        it.versionCode > versionCode &&
+            (!supportsReleaseSourceSelection || it.url.startsWith("${source.assetBaseUrl}/"))
+    }
 
     suspend fun download(update: AppUpdate, onProgress: suspend (UpdateDownloadProgress) -> Unit): File =
         withContext(Dispatchers.IO) {

@@ -2,7 +2,7 @@ name: Android
 
 on:
   push:
-    branches: [main, master, ui/miuix, feature/in-app-updates, release/ota-github-preview, "release/official-v*"]
+    branches: [main, master, ui/miuix, feature/in-app-updates, release/ota-github-preview, "release/official-v*", release/test-update-sources]
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
@@ -21,7 +21,7 @@ env:
 
 jobs:
   verify:
-    if: ${{ !startsWith(github.ref, 'refs/tags/') && !startsWith(github.ref, 'refs/heads/release/official-v') && github.ref != 'refs/heads/release/ota-github-preview' }}
+    if: ${{ !startsWith(github.ref, 'refs/tags/') && !startsWith(github.ref, 'refs/heads/release/official-v') && github.ref != 'refs/heads/release/ota-github-preview' && github.ref != 'refs/heads/release/test-update-sources' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -144,7 +144,7 @@ jobs:
           if-no-files-found: ignore
 
   release:
-    if: ${{ startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/heads/release/official-v') || github.ref == 'refs/heads/release/ota-github-preview' }}
+    if: ${{ startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/heads/release/official-v') || github.ref == 'refs/heads/release/ota-github-preview' || github.ref == 'refs/heads/release/test-update-sources' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -178,7 +178,7 @@ jobs:
 
       - name: Resolve official release tag
         id: official
-        if: ${{ github.ref != 'refs/heads/release/ota-github-preview' }}
+        if: ${{ github.ref != 'refs/heads/release/ota-github-preview' && github.ref != 'refs/heads/release/test-update-sources' }}
         run: |
           set -euo pipefail
           tag="${GITHUB_REF_NAME#release/official-}"
@@ -254,6 +254,37 @@ jobs:
         with:
           name: NovelBook-${{ steps.official.outputs.tag }}-release
           path: NovelBook-${{ steps.official.outputs.tag }}.apk
+          if-no-files-found: error
+
+      - name: Build signed update source test release
+        if: ${{ github.ref == 'refs/heads/release/test-update-sources' }}
+        env:
+          RELEASE_STORE_FILE: ${{ runner.temp }}/release.jks
+          RELEASE_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          GOOGLE_OAUTH_CLIENT_ID: ${{ secrets.GOOGLE_OAUTH_CLIENT_ID }}
+          GOOGLE_WEB_CLIENT_ID: ${{ secrets.GOOGLE_WEB_CLIENT_ID }}
+        run: |
+          set -euo pipefail
+          test -n "$RELEASE_STORE_PASSWORD" && test -n "$RELEASE_KEY_ALIAS" && test -n "$RELEASE_KEY_PASSWORD"
+          chmod +x gradlew
+          ./gradlew -PreleaseTestVersionCode=117 testDebugUnitTest standaloneJavaTests lintRelease :app:assembleRelease --stacktrace
+          apk="NovelBook-update-sources-release-test.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$apk"
+          tools="$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS"
+          "$tools/aapt" dump badging "$apk" |
+            grep -F "package: name='com.novel.book.app' versionCode='117'"
+          "$tools/zipalign" -c -P 16 -v 4 "$apk"
+          "$tools/apksigner" verify --verbose --print-certs "$apk" | tee release-test-signature.txt
+          grep -iF 'certificate SHA-256 digest: 7eff1dfa59f6b925881afb2ab1cc1f82b931ad902b1c106c3e6a5fe7477802e8' release-test-signature.txt
+
+      - name: Upload signed update source test release
+        if: ${{ github.ref == 'refs/heads/release/test-update-sources' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: NovelBook-update-sources-release-test
+          path: NovelBook-update-sources-release-test.apk
           if-no-files-found: error
 
       - name: Build signed GitHub OTA test APKs

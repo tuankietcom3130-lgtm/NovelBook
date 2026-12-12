@@ -30,6 +30,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.novel.book.app.engine.update.AppUpdate
+import com.novel.book.app.engine.update.ReleaseUpdateSource
 import com.novel.book.app.presentation.LocalBottomBarInset
 import com.novel.book.app.presentation.ReaderDialog
 import com.novel.book.app.presentation.ReaderDropdownPreference
@@ -79,6 +80,16 @@ internal fun SettingsUpdatePage() {
                             build,
                         ).joinToString(" · "),
                     )
+                    if (state.supportsReleaseSourceSelection) {
+                        ReaderDropdownPreference(
+                            title = "Nguồn cập nhật",
+                            summary = "APK phải cùng chữ ký với ứng dụng đang cài",
+                            items = ReleaseUpdateSource.entries.map { it.label },
+                            selectedIndex = state.source.ordinal,
+                            onSelectedIndexChange = { state.changeSource(ReleaseUpdateSource.entries[it]) },
+                            enabled = !state.busy,
+                        )
+                    }
                     UpdatePreference(
                         title = "Kiểm tra cập nhật",
                         summary = if (state.checking) {
@@ -113,7 +124,7 @@ internal fun SettingsUpdatePage() {
         }
         if (update != null) {
             item(key = "available_version") {
-                var fullNotes by rememberSaveable(update.versionCode) { mutableStateOf(false) }
+                var fullNotes by rememberSaveable(update.url) { mutableStateOf(false) }
                 val noteLines = remember(update.notes) { update.notes.lines().count { it.isNotBlank() } }
                 Column {
                     SettingsSubHeader("Phiên bản mới")

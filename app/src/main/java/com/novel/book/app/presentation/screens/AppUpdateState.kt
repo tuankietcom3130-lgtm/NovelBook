@@ -12,6 +12,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import com.novel.book.app.engine.update.AppUpdate
 import com.novel.book.app.engine.update.AppUpdates
+import com.novel.book.app.engine.update.ReleaseUpdateSource
 import com.novel.book.app.engine.update.UpdateCheck
 import com.novel.book.app.engine.update.UpdateDownloadProgress
 import com.novel.book.app.engine.update.UpdateFailure
@@ -46,7 +47,15 @@ internal class AppUpdateState(private val context: Context, private val scope: C
         updater.githubPreview -> "Thử nghiệm OTA trên GitHub"
         else -> "Ổn định"
     }
-    val releasePage = updater.releasePage
+    val supportsReleaseSourceSelection = updater.supportsReleaseSourceSelection
+    var source by mutableStateOf(
+        if (supportsReleaseSourceSelection) {
+            val savedSource = prefs.getString("release_source", null)
+            ReleaseUpdateSource.entries.firstOrNull { it.name == savedSource } ?: ReleaseUpdateSource.FORK
+        } else ReleaseUpdateSource.FORK
+    )
+        private set
+    val releasePage: String? get() = updater.releasePage(source)
 
     var frequency by mutableStateOf(UpdateFrequency.entries.firstOrNull {
         it.name == prefs.getString("frequency", null)
@@ -80,7 +89,7 @@ internal class AppUpdateState(private val context: Context, private val scope: C
     val busy: Boolean get() = checking || downloading || clearing
 
     init {
-        val pending = updater.pendingDownload()
+        val pending = updater.pendingDownload(source)
         if (pending != null) {
             update = pending
             resultSummary = "Có phiên bản ${pending.tag}"
@@ -109,11 +118,24 @@ internal class AppUpdateState(private val context: Context, private val scope: C
         else check(automatic = true)
     }
 
+    fun changeSource(value: ReleaseUpdateSource) {
+        if (!supportsReleaseSourceSelection || busy || value == source) return
+        source = value
+        prefs.edit().putString("release_source", value.name).apply()
+        update = null
+        notice = null
+        dismissedCode = null
+        ready = false
+        check()
+    }
+
     fun check(automatic: Boolean = false) {
         if (busy) return
+        val selectedSource = source
+        val checkKey = selectedSource.preferenceKey(lastCheckKey)
         if (automatic) {
             val interval = frequency.intervalMs ?: return
-            val elapsed = System.currentTimeMillis() - prefs.getLong(lastCheckKey, 0)
+            val elapsed = System.currentTimeMillis() - prefs.getLong(checkKey, 0)
             if (elapsed in 0 until interval) return
         }
 
@@ -121,12 +143,14 @@ internal class AppUpdateState(private val context: Context, private val scope: C
         if (!automatic) status = ""
         scope.launch {
             try {
-                val result = updater.check()
-                prefs.edit().putLong(lastCheckKey, System.currentTimeMillis()).apply()
+                val result = updater.check(selectedSource)
+                prefs.edit().putLong(checkKey, System.currentTimeMillis()).apply()
                 update = (result as? UpdateCheck.Available)?.update
                 ready = update?.let(updater::cachedApk) != null
                 resultSummary = when (result) {
-                    UpdateCheck.UpToDate -> "Bạn đang dùng phiên bản mới nhất"
+                    UpdateCheck.UpToDate -> if (supportsReleaseSourceSelection) {
+                        "Nguồn này chưa có bản mới hơn"
+                    } else "Bạn đang dùng phiên bản mới nhất"
                     UpdateCheck.MissingMetadata -> "Chưa có bản phát hành hỗ trợ OTA"
                     UpdateCheck.UnsupportedBuild -> "Bản debug cập nhật qua GitHub Actions"
                     is UpdateCheck.Available -> "Có phiên bản ${result.update.tag}"
@@ -135,7 +159,7 @@ internal class AppUpdateState(private val context: Context, private val scope: C
                 val available = update
                 if (notice?.versionCode != available?.versionCode) notice = null
                 if (automatic && available != null && frequency != UpdateFrequency.OFF &&
-                    dismissedCode != available.versionCode && prefs.getLong("skipped_version", 0) != available.versionCode
+                    dismissedCode != available.versionCode && prefs.getLong(selectedSource.preferenceKey("skipped_version"), 0) != available.versionCode
                 ) {
                     notice = available
                 }
@@ -156,13 +180,13 @@ internal class AppUpdateState(private val context: Context, private val scope: C
 
     fun skip(available: AppUpdate) {
         if (busy) return
-        prefs.edit().putLong("skipped_version", available.versionCode).apply()
+        prefs.edit().putLong(source.preferenceKey("skipped_version"), available.versionCode).apply()
         notice = null
         status = "Đã tắt nhắc cho phiên bản ${available.tag}."
     }
 
     fun downloadAndInstall(available: AppUpdate) {
-        if (busy) return
+        if (busy || update != available) return
         startDownload(available, installOnCompletion = foreground)
     }
 
